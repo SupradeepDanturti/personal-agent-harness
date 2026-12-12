@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse, Response
 from harness.core.utils import text, dump, safe_error
 from harness.application.readiness import check as check_readiness
 from harness.integrations.failures import ConnectorFailure
+from harness.persistence.message_reactions import MessageReactions
 from harness.scheduling.nightly_dreams import SCHEDULE_ID as DREAM_SCHEDULE_ID
 
 
@@ -28,8 +29,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key)})
             if re.fullmatch(r'/chat-sessions/[^/]+/messages',route):
                 page = runtime.chats.messages(id_, query.get('before'))
+                MessageReactions(runtime.store).attach(page['messages'])
+                page['turns'] = runtime.chat_turns.for_messages([message['id'] for message in page['messages'] if message['role'] == 'user'])
                 if query.get('before') is None:
                     page['latestTurn'] = runtime.chat_turns.latest(id_)
+                    page['activeTurns'] = runtime.chat_turns.active(id_)
                 return JSONResponse(page)
             if re.fullmatch(r'/chat-turns/[^/]+', route):
                 turn = runtime.chat_turns.get(id_)
@@ -119,6 +123,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 await runtime.project_memory()
                 return JSONResponse({**document,'projectionPending':bool(runtime.store.get_setting('memoryProjectionStale'))},201)
             if route == '/chat-sessions': return JSONResponse(runtime.chats.create(body),201)
+            reaction_match = re.fullmatch(r'/chat-sessions/([^/]+)/messages/([^/]+)/reaction', route)
+            if reaction_match:
+                if set(body) != {'reaction'}:
+                    raise ValueError('Provide exactly one reaction name or null to remove it')
+                return JSONResponse(MessageReactions(runtime.store).set_user(*reaction_match.groups(), body['reaction']))
             if route == '/workflow-templates': return JSONResponse(runtime.templates.save(body),201)
             if route == '/mcp': return JSONResponse(await runtime.mcp.save(body), 201)
             mcp_match = re.fullmatch(r'/mcp/([^/]+)/(test|grants)', route)
@@ -159,7 +168,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 if turn['status'] != 'succeeded': return JSONResponse(turn, 409)
                 return JSONResponse({**turn, 'message': runtime.chat_turns.message_content(turn['assistantMessageId'])})
             if re.fullmatch(r'/chat-turns/[^/]+/cancel', route):
-                return JSONResponse(await runtime.cancel_chat(id_))
+                return JSONResponse(await runtime.cancel_chat(id_, body.get('expectedStatus')))
             if route == '/memories':
                 memory = runtime.store.save_memory(dict(text=text(body.get('text')), kind=body.get('kind') or 'fact', source='user', provenance='explicit'))
                 await runtime.project_memory(); return JSONResponse(memory, 201)
@@ -235,8 +244,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.store.create_task(dict(id=f'hook-{key}', prompt=text(body.get('prompt')), kind='task')), 202)
         if method == 'PATCH':
             if re.fullmatch(r'/chat-sessions/[^/]+',route):
-                if runtime.chat_busy and runtime.active_chat_session==id_ and body.get('archived') is True:
-                    return JSONResponse({'error':'Wait for the current reply before archiving this conversation'},409)
+                if body.get('archived') is True and runtime.chat_turns.has_active(id_):
+                    return JSONResponse({'error':'Wait for active and queued replies before archiving this conversation'},409)
                 return JSONResponse(runtime.chats.update(id_,body))
 
             if route == '/google/sheets/discovery': return JSONResponse(await runtime.sheets.discovery(body.get('enabled')))

@@ -174,6 +174,7 @@ class NightlyDreams:
             ('memory', """SELECT id,provenance AS state,text AS excerpt FROM memories
                 WHERE provenance='explicit' ORDER BY updated_at DESC,rowid DESC LIMIT 4"""),
             ('message', """SELECT id,role AS state,content AS excerpt FROM messages
+                WHERE NOT EXISTS (SELECT 1 FROM undispatched_chat_messages WHERE message_id=messages.id)
                 ORDER BY created_at DESC,rowid DESC LIMIT 8"""),
             ('task', """SELECT id,status AS state,prompt || char(10) || coalesce(result,'') AS excerpt FROM tasks
                 WHERE kind<>'dream' AND status IN ('completed','failed','cancelled')

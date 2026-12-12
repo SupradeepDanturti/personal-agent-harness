@@ -5,6 +5,7 @@ from typing import Any, Literal
 from harness.agents.capabilities import AgentCapabilities
 from harness.core.callbacks import _invoke
 from harness.integrations.failures import ConnectorFailure
+from harness.persistence.message_reactions import REACTION_NAMES
 
 
 OPERATIONS = (
@@ -18,6 +19,19 @@ OPERATIONS = (
 def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any) -> list[Any]:
     """Create SDK tools synchronously so schemas can be validated in unit tests."""
     tools: list[Any] = []
+    if not caps.read_only and caps.react_to_message:
+        @function_tool(name_override="react_to_message", description_override=(
+            "React to the user's current message as your entire reply. This ends the turn immediately. "
+            "Use it alone for a simple acknowledgment, thanks, good news, or a request for just a reaction. "
+            "When the user needs an answer, work, or a status update, skip this tool and respond normally. "
+            "A reaction never approves an action or confirms completion."
+        ))
+        async def reaction_tool(reaction: str) -> Any:
+            if reaction not in REACTION_NAMES:
+                raise ValueError("Choose one of the supported emoji reactions")
+            return await _invoke(caps.react_to_message, reaction)
+        reaction_tool.params_json_schema["properties"]["reaction"]["enum"] = sorted(REACTION_NAMES)
+        tools.append(reaction_tool)
     if not caps.read_only and caps.remember:
         @function_tool(name_override="remember", description_override=(
             "Save an explicit durable user preference or fact; never save an inference as confirmed."

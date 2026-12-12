@@ -154,8 +154,8 @@ class SessionRuntimeTests(OfflineAsyncCase):
             await self.runtime.chat_worker
         store = self.runtime.store
         turns = self.runtime.chat_turns
-        turns.accept('crashed-turn', 'legacy', 'Interrupted request', False)
-        turns.start('crashed-turn', {})
+        turns.accept('crashed-turn', 'legacy', 'Interrupted request')
+        turns.start('crashed-turn')
         with closing(LocalStore(self.runtime.config.database_path)) as reopened:
             recovered = type(turns)(reopened, ChatSessions(reopened))
             recovered.recover()
@@ -196,21 +196,77 @@ class SessionRuntimeTests(OfflineAsyncCase):
         self.runtime.store.forget_memory(memory['id'])
         self.assertEqual(self.runtime.templates.list(),[])
 
-    async def test_inflight_chat_rejects_archive_and_parallel_send_without_losing_reply(self):
-        session=self.runtime.chats.create({}); started=asyncio.Event(); release=asyncio.Event()
-        async def runner(config,prompt,context,caps):
-            started.set(); await release.wait(); caps.on_usage(5,5); return 'Preserved reply'
-        self.runtime.runner=runner
-        turn=asyncio.create_task(self.request('/chat',{'message':'In-flight request','sessionId':session['id']}))
+    async def test_chat_queue_runs_across_sessions_and_preserves_causal_context(self):
+        session = self.runtime.chats.create({})
+        side = self.runtime.chats.create({})
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def runner(config, prompt, context, caps):
+            calls.append((prompt, context))
+            if prompt == 'First prompt':
+                started.set()
+                await release.wait()
+                recalled = await caps.operate('recall_search', '{"query":"sidemarker"}')
+                self.assertEqual(recalled['results'], [])
+            caps.on_usage(5, 5)
+            return f'Reply for {prompt}'
+
+        self.runtime.runner = runner
+        await self.request('/chat-turns', {'message': 'First prompt', 'sessionId': session['id'], 'requestId': 'first'})
+        await started.wait()
+        second_body = {'message': 'Second prompt', 'sessionId': session['id'], 'requestId': 'second'}
+        status, queued = await self.request('/chat-turns', second_body)
+        self.assertEqual((status, queued['status']), (202, 'queued'))
+        self.assertEqual((await self.request('/chat-turns', second_body))[1]['userMessageId'], queued['userMessageId'])
+        await self.request('/chat-turns', {'message': 'Third prompt', 'sessionId': session['id'], 'requestId': 'third'})
+        side_reply = asyncio.create_task(self.request('/chat', {'message': 'sidemarker', 'sessionId': side['id'], 'requestId': 'side'}))
         try:
-            await started.wait()
-            self.assertEqual((await self.request('/chat-sessions/'+session['id'],{'archived':True},'PATCH'))[0],409)
-            self.assertEqual((await self.request('/chat',{'message':'Parallel request'}))[0],409)
-        finally: release.set()
-        status,result=await turn
-        self.assertEqual(status,200,result)
-        self.assertEqual(self.runtime.chats.messages(session['id'])['messages'][-1]['content'],'Preserved reply')
+            await asyncio.sleep(0)
+            page = (await self.request('/chat-sessions/'+session['id']+'/messages'))[1]
+            self.assertEqual([turn['status'] for turn in page['activeTurns']], ['running', 'queued', 'queued'])
+            self.assertEqual([message['content'] for message in page['messages']], ['First prompt', 'Second prompt', 'Third prompt'])
+            self.assertFalse(side_reply.done())
+            self.assertEqual((await self.request('/chat-sessions/'+side['id'], {'archived': True}, 'PATCH'))[0], 409)
+        finally:
+            release.set()
+        status, result = await side_reply
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['message'], 'Reply for sidemarker')
+        self.assertEqual([prompt for prompt, _ in calls], ['First prompt', 'Second prompt', 'Third prompt', 'sidemarker'])
+        self.assertIn('Reply for First prompt', calls[1][1])
+        self.assertNotIn('Third prompt', calls[1][1])
+        self.assertNotIn('sidemarker', calls[2][1])
+        self.assertLess(calls[2][1].index('Reply for First prompt'), calls[2][1].index('Second prompt'))
+        self.assertLess(calls[2][1].index('Reply for Second prompt'), calls[2][1].index('Third prompt'))
         self.assertFalse(self.runtime.chat_busy)
+
+    async def test_shutdown_keeps_queued_messages_and_restart_resumes_in_order(self):
+        started = asyncio.Event()
+
+        async def runner(config, prompt, context, caps):
+            started.set()
+            await asyncio.Event().wait()
+
+        self.runtime.runner = runner
+        await self.request('/chat-turns', {'message': 'Active reply', 'requestId': 'active'})
+        await started.wait()
+        await self.request('/chat-turns', {'message': 'Cancel only this reply', 'requestId': 'cancel-queued'})
+        await self.request('/chat-turns', {'message': 'Keep this queued reply', 'requestId': 'keep-queued'})
+        self.assertEqual((await self.request('/chat-turns/active/cancel', {'expectedStatus': 'queued'}))[0], 409)
+        self.assertEqual((await self.request('/chat-turns/cancel-queued/cancel', {'expectedStatus': 'queued'}))[1]['status'], 'cancelled')
+        self.assertEqual(self.runtime.chat_turns.get('active')['status'], 'running')
+
+        await self.runtime.close()
+        self.runtime = type(self.runtime)(self.config, browser=self.browser, google=self.google, runner=self.runner)
+        self.assertEqual(self.runtime.chat_turns.get('active')['status'], 'interrupted')
+        self.assertEqual(self.runtime.chat_turns.get('keep-queued')['status'], 'queued')
+        await self.runtime.start()
+        await self.runtime.chat_worker
+        self.assertEqual(self.runtime.chat_turns.get('keep-queued')['status'], 'succeeded')
+        self.assertEqual(self.runtime.chat_turns.get('cancel-queued')['status'], 'cancelled')
+        self.assertEqual(len(self.runtime.store.list_messages()), 4)
 
     async def test_compaction_uses_one_session_and_drops_stale_snapshot(self):
         session=self.runtime.chats.create({})
