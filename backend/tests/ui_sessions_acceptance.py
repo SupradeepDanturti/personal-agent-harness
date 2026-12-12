@@ -216,6 +216,113 @@ class SessionUIAcceptance(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_chat_queue_and_reactions_survive_chat_switch_and_reload(self):
+        release = threading.Event()
+        calls = []
+
+        async def runner(config, prompt, context, caps):
+            calls.append(prompt)
+            while not release.is_set():
+                await asyncio.sleep(0.05)
+            if prompt == 'Thanks!':
+                caps.react_to_message('heart')
+            caps.on_usage(3, 3)
+            return f"Reply to {prompt}"
+
+        def factory(config, store):
+            store.set_setting('nightlyDreamEnabled', False)
+            return Runtime(config, store=store, runner=runner)
+
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', database_dir=root / 'sqlite', port=0,
+                            token=TOKEN, encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, factory) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    composer = page.get_by_label('Message your assistant')
+                    log = page.get_by_role('log', name='Conversation')
+                    selector = page.get_by_label('Choose chat')
+
+                    def button(label):
+                        return page.get_by_role('button', name=label, exact=True)
+
+                    def send(message):
+                        expect(composer).to_be_enabled()
+                        composer.fill(message)
+                        button('Send message').click()
+                        expect(composer).to_have_value('')
+                        expect(composer).to_be_focused()
+
+                    send('First main message')
+                    expect(log).to_contain_text('Working on it.')
+                    page.keyboard.insert_text('Second main message')
+                    page.keyboard.press('Enter')
+                    expect(composer).to_have_value('')
+                    expect(composer).to_be_focused()
+                    second = log.locator('article').filter(has_text='Second main message')
+                    expect(second.get_by_text('Queued', exact=True)).to_be_visible()
+                    send('Remove this queued message')
+                    removed = log.locator('article').filter(has_text='Remove this queued message')
+                    removed.get_by_role('button', name='Remove queued message', exact=False).click()
+                    expect(removed).to_contain_text('Reply cancelled')
+                    self.assertEqual(calls, ['First main message'])
+
+                    first = log.locator('article').filter(has_text='First main message')
+                    expect(first.get_by_text('In progress', exact=True)).to_be_visible()
+                    first.get_by_role('button', name='Add reaction', exact=True).click()
+                    button('Heart').click()
+                    expect(first.get_by_role('button', name='Change reaction, currently Heart')).to_be_visible()
+
+                    button('New chat').click()
+                    expect(selector).not_to_have_value('legacy')
+                    side_id = selector.input_value()
+                    send('First side message')
+                    expect(log).to_contain_text('1 message queued.')
+                    expect(log).not_to_contain_text('First main message')
+                    page.reload()
+                    expect(selector).to_have_value(side_id)
+                    expect(log).to_contain_text('1 message queued.')
+                    selector.select_option('legacy')
+                    expect(log).to_contain_text('Working on it.')
+                    expect(second.get_by_text('Queued', exact=True)).to_be_visible()
+
+                    first.get_by_role('button', name='Change reaction, currently Heart').click()
+                    button('Heart').click()
+                    expect(first.get_by_role('button', name='Add reaction', exact=True)).to_be_visible()
+                    release.set()
+                    markdown = log.locator('.chat-markdown')
+                    expect(markdown.get_by_text('Reply to First main message', exact=True)).to_be_visible()
+                    expect(markdown.get_by_text('Reply to Second main message', exact=True)).to_be_visible()
+                    first_reply = log.locator('article').filter(
+                        has=page.locator('.chat-markdown').get_by_text('Reply to First main message', exact=True))
+                    expect(first_reply.locator('.chat-reply-quote')).to_contain_text('First main message')
+                    selector.select_option(side_id)
+                    expect(log.get_by_text('Reply to First side message', exact=True)).to_be_visible()
+                    self.assertEqual(calls, ['First main message', 'Second main message', 'First side message'])
+
+                    reply = log.locator('article').filter(has_text='Reply to First side message')
+                    reply.get_by_role('button', name='Add reaction', exact=True).click()
+                    button('Thumbs up').click()
+                    expect(reply.get_by_role('button', name='Change reaction, currently Thumbs up')).to_be_visible()
+                    page.reload()
+                    expect(reply.get_by_role('button', name='Change reaction, currently Thumbs up')).to_be_visible()
+                    send('Thanks!')
+                    thanks = log.locator('article').filter(has_text='Thanks!')
+                    expect(thanks.get_by_label('Assistant reacted with Heart')).to_be_visible()
+                    expect(log.locator('article')).to_have_count(3)
+                    page.reload()
+                    expect(thanks.get_by_label('Assistant reacted with Heart')).to_be_visible()
+                    expect(log.locator('article')).to_have_count(3)
+                finally:
+                    release.set()
+                    browser.close()
+
     def test_resumable_sessions_and_mobile_layout(self):
         self.assertTrue((ROOT / "frontend/dist/index.html").is_file(), "Build frontend/dist first")
         calls = []

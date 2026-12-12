@@ -26,7 +26,16 @@ can lose them.
 Chat checks the original request ID after an ambiguous send. If the server
 already accepted it, the conversation resumes tracking its reply. If delivery
 cannot be confirmed, sending the unchanged draft again reuses that request ID.
-A cancelled or interrupted turn does not restart automatically.
+Send follow-ups in Main chat or any side chat while the assistant is working.
+The server queues messages in the order it receives them and keeps working as
+you switch conversations or reload. Queued messages survive a server restart.
+A cancelled reply or a reply that was active when the server stopped needs to
+be sent again if you still want an answer.
+
+Use **Add reaction** under a message to choose an emoji. Choose the same emoji
+again to remove it. When the assistant reacts, that emoji is its entire reply.
+The next queued message proceeds normally. Reactions stay with the message and provide conversational
+feedback. Use the approval card to approve an action.
 
 ```text
 src/

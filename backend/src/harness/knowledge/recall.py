@@ -41,7 +41,7 @@ class RecallIndex:
     def __init__(self, store):
         self.store = store
 
-    def search(self, query, limit=12):
+    def search(self, query, limit=12, *, for_agent=False):
         if not isinstance(query, str) or not query.strip() or len(query) > 1000:
             raise ValueError('Query must have 1-1000 characters')
         terms = list(dict.fromkeys(t.lower() for t in re.findall(r'\w+', query, re.UNICODE) if len(t) > 1))[:30]
@@ -55,20 +55,25 @@ class RecallIndex:
             snippet(recall_index,3,'[',']',' … ',48) AS excerpt
             FROM recall_index WHERE recall_index MATCH ? AND (kind!='document' OR NOT EXISTS
                 (SELECT 1 FROM memory_document_review r WHERE r.document_id=recall_index.source_id))
+            AND (NOT ? OR kind!='message' OR NOT EXISTS
+                (SELECT 1 FROM undispatched_chat_messages WHERE message_id=recall_index.source_id))
             ORDER BY (kind='document' AND EXISTS (SELECT 1 FROM memory_documents d
                 WHERE d.id=recall_index.source_id AND d.provenance='user_reviewed')) DESC,
                 bm25(recall_index),created_at DESC LIMIT ?''',
-            (expression, limit)).fetchall()
+            (expression, for_agent, limit)).fetchall()
         rows = (corrections + [row for row in rows
                                if row['kind'] != 'document' or row['source_id'] not in correction_ids])[:limit]
         return {'results': [dict(id=r['source_id'], kind=r['kind'], title=r['title'][:160],
                                 excerpt=r['excerpt'][:600], createdAt=int(r['created_at'])) for r in rows], 'modelCalls': 0}
 
-    def read(self, kind, id_):
+    def read(self, kind, id_, *, for_agent=False):
         if not isinstance(kind, str) or kind not in SOURCES or not isinstance(id_, str) or not 1 <= len(id_) <= 200:
             raise ValueError('Supply a valid recall kind and source ID')
         if kind == 'document' and self.store.db.execute('SELECT 1 FROM memory_document_review WHERE document_id=?',(id_,)).fetchone():
             raise ValueError('Document needs owner review after a correction. Open it in Memory.')
+        if for_agent and kind == 'message' and self.store.db.execute(
+                'SELECT 1 FROM undispatched_chat_messages WHERE message_id=?', (id_,)).fetchone():
+            raise ValueError('Retained source not found')
         row = self.store.db.execute(f'SELECT * FROM recall_source_{kind} WHERE id=?', (id_,)).fetchone()
         if not row:
             raise ValueError('Retained source not found')

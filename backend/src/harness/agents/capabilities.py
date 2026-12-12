@@ -14,3 +14,4 @@ class AgentCapabilities:
     read_only: bool = False
     web_search: bool = False
     on_evidence: Callable[[list[str]], Any] | None = None
+    react_to_message: Callable[[str], Any] | None = None

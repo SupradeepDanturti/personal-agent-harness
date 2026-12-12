@@ -8,6 +8,7 @@ from harness.knowledge.index import initialize_knowledge, forget_knowledge, inva
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
 from harness.persistence.chat_turns import initialize_chat_turns
+from harness.persistence.message_reactions import initialize_message_reactions
 
 def _now(): return int(time.time()*1000)
 def _id(): return str(uuid.uuid4())
@@ -98,6 +99,7 @@ class LocalStore:
             CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
             initialize_sessions(self.db)
             initialize_chat_turns(self.db)
+            initialize_message_reactions(self.db)
             initialize_documents(self.db)
             initialize_knowledge(self.db)
         except BaseException:
@@ -173,12 +175,20 @@ class LocalStore:
             self.db.execute('UPDATE chat_sessions SET title=?,updated_at=? WHERE id=?',(title,m['createdAt'],session_id))
             return m
         return self._tx(work)
-    def list_messages(self,limit=100,session_id=None):
-        params=[]; where=''
+    def list_messages(self,limit=100,session_id=None,*,for_agent=False):
+        params=[]; conditions=[]
+        joins='LEFT JOIN chat_message_sessions s ON s.message_id=m.id'
+        order='m.created_at DESC,m.rowid DESC'
         if session_id is not None:
             ChatSessions(self).get(session_id)
-            where='WHERE coalesce(s.session_id,?)=?'; params=[DEFAULT_SESSION_ID,session_id]
-        rows=self._rows('SELECT m.* FROM messages m LEFT JOIN chat_message_sessions s ON s.message_id=m.id '+where+' ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?',*params,max(1,min(1000,limit)))
+            conditions.append('coalesce(s.session_id,?)=?'); params=[DEFAULT_SESSION_ID,session_id]
+        if for_agent:
+            conditions.append('NOT EXISTS (SELECT 1 FROM undispatched_chat_messages WHERE message_id=m.id)')
+            if session_id is not None:
+                joins+=' LEFT JOIN chat_turns t ON t.assistant_message_id=m.id LEFT JOIN messages sent ON sent.id=t.user_message_id'
+                order='coalesce(sent.rowid,m.rowid) DESC,m.rowid DESC'
+        where='WHERE '+' AND '.join(conditions) if conditions else ''
+        rows=self._rows(f'SELECT m.* FROM messages m {joins} {where} ORDER BY {order} LIMIT ?',*params,max(1,min(1000,limit)))
         return [dict(id=r['id'],role=r['role'],content=r['content'],runId=r['run_id'],createdAt=r['created_at']) for r in reversed(rows)]
     def save_memory(self,input):
         text=_req(input['text'],'Memory',4000); source=_req(input['source'],'Memory source',1000); prov=input['provenance']; kind=input.get('kind','fact'); conf=input.get('confidence',1 if prov=='explicit' else .7); ids=input.get('sourceIds',[source])

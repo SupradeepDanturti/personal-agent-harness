@@ -65,7 +65,7 @@ class HistoryIndex:
                 'scope': 'all retained local messages', 'engine': 'SQLite FTS5 + optional GPT-6 Luna expansion/ranking',
                 'vectorEmbeddings': False}
 
-    def search(self, query, expansions=(), limit=20):
+    def search(self, query, expansions=(), limit=20, *, for_agent=False):
         required(query, 'Query', 1000)
         terms = re.findall(r'\w+', query, re.UNICODE)[:30]
         for phrase in list(expansions)[:12]:
@@ -75,8 +75,10 @@ class HistoryIndex:
         expression = ' OR '.join('"' + t.replace('"', '""') + '"' for t in terms)
         rows = self.store.db.execute('''SELECT message_id,role,created_at,content,
             snippet(history_index,2,'[',']',' … ',56) AS excerpt,bm25(history_index) AS score
-            FROM history_index WHERE history_index MATCH ? ORDER BY score LIMIT ?''',
-            (expression, max(1, min(40, int(limit))))).fetchall()
+            FROM history_index WHERE history_index MATCH ? AND (NOT ? OR NOT EXISTS
+                (SELECT 1 FROM undispatched_chat_messages WHERE message_id=history_index.message_id))
+            ORDER BY score LIMIT ?''',
+            (expression, for_agent, max(1, min(40, int(limit))))).fetchall()
         return [dict(id=r['message_id'], role=r['role'], createdAt=int(r['created_at']), excerpt=r['excerpt'], score=r['score'],
             _digest=hashlib.sha256(r['content'].encode()).hexdigest()) for r in rows]
 

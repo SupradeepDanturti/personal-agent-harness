@@ -6,10 +6,44 @@ import { ApiError, type Api, type Item } from "../../api/client";
 import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
+import { MessageReactions } from "./MessageReactions";
 
-const activeTurn = (turn: Item | null) => turn?.status === "queued" || turn?.status === "running";
 const markdownPlugins = [remarkGfm];
 const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
+type MessagePage = { messages: Item[]; hasMore: boolean; nextBefore: string };
+const emptyMessagePage: MessagePage = { messages: [], hasMore: false, nextBefore: "" };
+
+function readMessagePage(data: Item): MessagePage {
+  const turns = new Map(list(data, "turns").map((turn) => [turn.userMessageId, turn]));
+  const messages = list(data, "messages").map((message) => ({ ...message, turn: turns.get(message.id) }));
+  return { messages, hasMore: data.hasMore === true, nextBefore: txt(data.nextBefore) };
+}
+
+function readTurns(data: Item) {
+  const latest = data.latestTurn ? [obj(data.latestTurn)] : [];
+  return Array.from(new Map([...list(data, "turns"), ...latest, ...list(data, "activeTurns")]
+    .map((turn) => [turn.id, turn])).values());
+}
+
+function replyQuotes(messages: Item[], messageTurns: Map<unknown, Item>) {
+  const sources = new Map<unknown, Item>();
+  const quotes = new Map<unknown, string>();
+  let mostRecentUser: unknown;
+  for (const message of messages) {
+    if (message.role === "user") {
+      mostRecentUser = message.id;
+      const turn = messageTurns.get(message.id) ?? obj(message.turn);
+      if (turn.assistantMessageId) sources.set(turn.assistantMessageId, message);
+    } else {
+      const source = sources.get(message.id);
+      if (source && source.id !== mostRecentUser) {
+        const excerpt = txt(source.content ?? source.text).trim().replace(/\s+/g, " ");
+        if (excerpt) quotes.set(message.id, excerpt.length > 96 ? excerpt.slice(0, 95) + "…" : excerpt);
+      }
+    }
+  }
+  return quotes;
+}
 
 export function Chat({ api, model, sessionId, onSelect }: {
   api: Api;
@@ -20,7 +54,7 @@ export function Chat({ api, model, sessionId, onSelect }: {
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
   const [selected, setSelected] = useState("");
-  const [messages, setMessages] = useState<Item[]>([]);
+  const [messagePage, setMessagePage] = useState(emptyMessagePage);
   const [archived, setArchived] = useState(false);
   const [revision, setRevision] = useState(0);
   const [loadingSessions, setLoadingSessions] = useState(true);
@@ -35,28 +69,38 @@ export function Chat({ api, model, sessionId, onSelect }: {
   const [copied, setCopied] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState("");
-  const [hasMore, setHasMore] = useState(false);
-  const [nextBefore, setNextBefore] = useState("");
   const [context, setContext] = useState<Item | null>(null);
-  const [turn, setTurn] = useState<Item | null>(null);
+  const [turns, setTurns] = useState<Item[]>([]);
   const [refreshMessages, setRefreshMessages] = useState(0);
   const end = useRef<HTMLDivElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const composerFocus = useRef<{ sessionId: string; origin: Element | null } | null>(null);
   const operation = useRef(false);
   const generation = useRef(0);
+  const messageRequestVersion = useRef(0);
   const scrollToEnd = useRef(true);
+  const { messages, hasMore, nextBefore } = messagePage;
   const current = sessions.find((session) => session.id === selected);
   const loading = loadingSessions || Boolean(selected && loadedSelection !== selected);
   const disabled = busy || loading;
-  const preparingReply = turn?.sessionId === selected && activeTurn(turn);
+  const messageTurns = new Map(turns.map((turn) => [turn.userMessageId, turn]));
+  const quotes = replyQuotes(messages, messageTurns);
+  const runningTurn = turns.find((turn) => turn.status === "running");
+  const queuedCount = turns.filter((turn) => turn.status === "queued").length;
+  const preparingReply = Boolean(runningTurn || queuedCount);
   const editDraft = (value?: string) => {
     draft.write(value || undefined);
     requestDraft.write();
   };
 
   useEffect(() => {
-    if (requestDraft.value && turn?.sessionId === selected && turn.id === requestDraft.value) editDraft();
-  }, [selected, turn?.id, turn?.sessionId, requestDraft.value]);
+    if (!requestDraft.value || loadedSelection !== selected) return;
+    if (turns.some((turn) => turn.id === requestDraft.value && turn.sessionId === selected)
+        || messages.some((message) => message.role === "user" && message.runId === requestDraft.value)) {
+      editDraft();
+    }
+  }, [loadedSelection, selected, turns, messages, requestDraft.value]);
 
   useEffect(() => {
     const version = ++generation.current;
@@ -88,13 +132,13 @@ export function Chat({ api, model, sessionId, onSelect }: {
   }, [api, archived, revision, sessionId]);
 
   useEffect(() => {
-    setMessages([]);
+    setMessagePage(emptyMessagePage);
     setContext(null);
-    setTurn(null);
-    setHasMore(false);
+    setTurns([]);
     setRenaming(false);
     setCopied("");
     setLoadedSelection("");
+    composerFocus.current = null;
     if (!selected) return;
     scrollToEnd.current = true;
   }, [api, selected]);
@@ -105,25 +149,33 @@ export function Chat({ api, model, sessionId, onSelect }: {
     let timer: ReturnType<typeof setTimeout>;
     let tracking = false;
     const load = async () => {
+      const version = messageRequestVersion.current;
+      const currentRequest = () => !stale && version === messageRequestVersion.current;
       try {
         const data = await api(`/chat-sessions/${encodeURIComponent(selected)}/messages`);
-        if (stale) return;
-        const latest = data.latestTurn ? obj(data.latestTurn) : null;
-        setTurn(latest);
-        setContext(latest?.context ? obj(latest.context) : null);
-        setMessages(list(data, "messages"));
-        setHasMore(data.hasMore === true);
-        setNextBefore(txt(data.nextBefore));
+        if (!currentRequest()) return;
+        const freshTurns = readTurns(data);
+        setTurns(freshTurns);
+        const latestContext = freshTurns.reduce<Item | null>((latest, turn) =>
+          turn.context && (!latest || Number(turn.createdAt) >= Number(latest.createdAt)) ? turn : latest, null)?.context;
+        setContext(latestContext ? obj(latestContext) : null);
+        const page = readMessagePage(data);
+        setMessagePage((previous) => {
+          const first = previous.messages.findIndex((message) => message.id === page.messages[0]?.id);
+          return page.hasMore && first > 0
+            ? { ...previous, messages: [...previous.messages.slice(0, first), ...page.messages] }
+            : page;
+        });
         const session = obj(data.session);
         setSessions((previous) => previous.map((item) => item.id === session.id ? session : item));
-        tracking = activeTurn(latest);
+        tracking = freshTurns.some((turn) => turn.status === "queued" || turn.status === "running");
       } catch (reason) {
-        if (!stale) {
+        if (currentRequest()) {
           setError(reason instanceof Error ? reason.message : String(reason));
           tracking = true;
         }
       } finally {
-        if (!stale) {
+        if (currentRequest()) {
           setLoadedSelection(selected);
           if (tracking) timer = setTimeout(() => void load(), 700);
         }
@@ -136,6 +188,18 @@ export function Chat({ api, model, sessionId, onSelect }: {
   useEffect(() => {
     if (scrollToEnd.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [messages.length, busy]);
+
+  useEffect(() => {
+    const request = composerFocus.current;
+    if (disabled || request?.sessionId !== selected) return;
+    composerFocus.current = null;
+    if (document.activeElement === document.body || document.activeElement === request.origin) composer.current?.focus();
+  }, [disabled, selected]);
+
+  const refresh = () => {
+    messageRequestVersion.current++;
+    setRefreshMessages((value) => value + 1);
+  };
 
   const run = async (work: (valid: () => boolean) => Promise<void>) => {
     if (operation.current || disabled) return;
@@ -150,8 +214,9 @@ export function Chat({ api, model, sessionId, onSelect }: {
   };
   const send = () => {
     const message = input.trim();
-    if (!message || !selected || archived || preparingReply) return;
+    if (!message || !selected || archived) return;
     void run(async (valid) => {
+      composerFocus.current = { sessionId: selected, origin: document.activeElement };
       const requestId = requestDraft.value ?? crypto.randomUUID();
       requestDraft.write(requestId);
       let accepted: Item;
@@ -171,15 +236,20 @@ export function Chat({ api, model, sessionId, onSelect }: {
       if (!valid()) return;
       editDraft();
       scrollToEnd.current = true;
-      setTurn(accepted);
-      setRefreshMessages((value) => value + 1);
+      setTurns((previous) => [...previous.filter((turn) => turn.id !== accepted.id), accepted]);
+      refresh();
     });
   };
-  const cancelReply = () => void run(async (valid) => {
-    const cancelled = await api(`/chat-turns/${encodeURIComponent(txt(turn?.id))}/cancel`, {});
-    if (!valid()) return;
-    setTurn(cancelled);
-    setRefreshMessages((value) => value + 1);
+  const cancelTurn = (turn: Item) => void run(async (valid) => {
+    try {
+      const cancelled = await api(`/chat-turns/${encodeURIComponent(txt(turn.id))}/cancel`, { expectedStatus: turn.status });
+      if (!valid()) return;
+      setTurns((previous) => previous.map((item) => item.id === cancelled.id ? cancelled : item));
+      refresh();
+    } catch (error) {
+      if (valid() && error instanceof ApiError && error.status === 409) refresh();
+      throw error;
+    }
   });
   const newChat = () => void run(async (valid) => {
     const session = await api("/chat-sessions", {});
@@ -203,12 +273,10 @@ export function Chat({ api, model, sessionId, onSelect }: {
     const element = conversation.current;
     const height = element?.scrollHeight ?? 0;
     const top = element?.scrollTop ?? 0;
-    const page = await api(`/chat-sessions/${encodeURIComponent(selected)}/messages?before=${encodeURIComponent(nextBefore)}`);
+    const page = readMessagePage(await api(`/chat-sessions/${encodeURIComponent(selected)}/messages?before=${encodeURIComponent(nextBefore)}`));
     if (!valid()) return;
     scrollToEnd.current = false;
-    setMessages((previous) => [...list(page, "messages"), ...previous]);
-    setHasMore(page.hasMore === true);
-    setNextBefore(txt(page.nextBefore));
+    setMessagePage((previous) => ({ ...page, messages: [...page.messages, ...previous.messages] }));
     requestAnimationFrame(() => { if (valid() && element) element.scrollTop = top + element.scrollHeight - height; });
   });
   const filteredSessions = sessions.filter((session) => txt(session.title).toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()));
@@ -278,30 +346,50 @@ export function Chat({ api, model, sessionId, onSelect }: {
               <span aria-hidden="true">✳</span><h3>{archived ? "Archived conversation" : "What are we working on?"}</h3>
               <p>{archived ? "Restore this chat to continue the conversation." : "Bring an idea, a question, or a task. Let's make progress."}</p>
               {!archived && <div className="chat-suggestions">{["Help me plan my week", "What do you remember about me?", "Help me break down a goal"].map((prompt) => <button key={prompt} disabled={disabled || !selected} onClick={() => editDraft(prompt)}>{prompt}</button>)}</div>}
-            </div> : messages.map((message, index) => (
-              <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index}>
+            </div> : messages.map((message, index) => {
+              const turn = messageTurns.get(message.id) ?? obj(message.turn);
+              const quote = quotes.get(message.id);
+              return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index}>
                 <span className="message-avatar">{message.role === "user" ? "Y" : "✳"}</span>
                 <div className="message-body"><div className="message-author">{message.role === "user" ? "You" : "Assistant"}</div>
                   <div className="message-bubble">
+                    {quote && <p className="chat-reply-quote">Reply to <q>{quote}</q></p>}
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
                       <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
                   </div>
-                  <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
+                  {turn.status === "running" && <div className="message-turn-status">In progress</div>}
+                  {turn?.status === "queued" && <div className="message-turn-status">
+                    <span>Queued</span>
+                    <button type="button" aria-label={`Remove queued message ${index + 1}`} disabled={disabled} onClick={() => cancelTurn(turn)}>Remove</button>
+                  </div>}
+                  {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
+                  <div className="chat-message-actions">
+                    <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
+                    {message.id ? <MessageReactions api={api} sessionId={selected} message={message} onChange={(reactions) => {
+                      setMessagePage((previous) => ({ ...previous, messages: previous.messages.map((item) =>
+                        item.id === message.id ? { ...item, reactions } : item) }));
+                      refresh();
+                    }} /> : null}
+                  </div>
                 </div>
-              </article>
-            ))}
-            {preparingReply && <div className="thinking" role="status"><span aria-hidden="true">✳</span> Working on it.</div>}
-            {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
+              </article>;
+            })}
+            {preparingReply && <div className="thinking" role="status">
+              <span aria-hidden="true">✳</span>{runningTurn ? " Working on it." : ""}
+              {queuedCount ? ` ${queuedCount} message${queuedCount === 1 ? "" : "s"} queued.` : ""}
+            </div>}
             <div ref={end} />
           </div>
         </div>
         <div className="composer-dock">
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
-            <textarea id="message" value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || archived} rows={2} maxLength={12000} placeholder={archived ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }} />
-            <div className="composer-footer"><span>{model}<span className="composer-shortcut"> · Shift + Enter for a new line</span></span>{input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => editDraft()} />}{preparingReply
-              ? <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={cancelReply} />
-              : <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || archived} onClick={send} />}</div>
+            <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || archived} rows={2} maxLength={12000} placeholder={archived ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
+            <div className="composer-footer"><span>{model}<span className="composer-shortcut"> · Shift + Enter for a new line</span></span>
+              {input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => editDraft()} />}
+              {runningTurn && <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={() => cancelTurn(runningTurn)} />}
+              <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || archived} onClick={send} />
+            </div>
           </form>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>
             <p>Context preparation model calls: {Number(context.modelCalls)}. Character counts are not token counts.</p>

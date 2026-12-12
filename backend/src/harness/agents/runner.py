@@ -61,7 +61,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
     try:
         from agents import (
             Agent, ModelSettings, OpenAIProvider, Runner, WebSearchTool,
-            RunConfig, function_tool, set_tracing_disabled,
+            RunConfig, ToolsToFinalOutputResult, function_tool, set_tracing_disabled,
         )
         from openai import AsyncOpenAI
     except ImportError as exc:
@@ -96,8 +96,15 @@ async def run_assistant(config: Any, prompt: str, context: str,
            "Read-only specialists may inspect documents but cannot maintain them. " if caps.operate and not caps.read_only else "")
         + "\n<stored_context>\n" + context + "\n</stored_context>\nCurrent UTC time: " + datetime.now(timezone.utc).isoformat()
     )
+    def finish_on_reaction(_, results):
+        for result in results:
+            if result.tool.name == "react_to_message" and isinstance(result.output, dict) and result.output.get("messageId"):
+                return ToolsToFinalOutputResult(is_final_output=True, final_output="")
+        return ToolsToFinalOutputResult(is_final_output=False)
+
     agent = Agent(name="Personal assistant", model="gpt-6-luna", instructions=instructions,
-                  tools=tools, model_settings=ModelSettings(max_tokens=1800))
+                  tools=tools, model_settings=ModelSettings(max_tokens=1800),
+                  tool_use_behavior=finish_on_reaction if caps.react_to_message else "run_llm_again")
     try:
         async with asyncio.timeout(180):
             result = await Runner.run(agent, prompt, max_turns=caps.max_turns,
