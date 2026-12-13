@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
 import { type Api } from "../../api/client";
@@ -9,7 +9,7 @@ import { Card, Feedback, Area } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { useDraft } from "../../lib/drafts";
 
-export function Files({ api }: { api: Api }) {
+export function Files({ api, selectedPath }: { api: Api; selectedPath?: string }) {
   const [directory, setDirectory] = useState("");
   const [folderDraft, setFolderDraft] = useState("");
   const resource = useResource(
@@ -31,6 +31,14 @@ export function Files({ api }: { api: Api }) {
       pathDraft.write(filePath);
       setLoaded({ path: filePath.trim(), content: txt(data.content) });
     });
+  useEffect(() => {
+    if (!selectedPath) return;
+    let current = true;
+    void api(`/files/read?path=${encodeURIComponent(selectedPath)}`).then(data => {
+      if (current) { pathDraft.write(selectedPath); setLoaded({ path: selectedPath, content: txt(data.content) }); }
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [api, selectedPath]);
   const download = () => {
     const url = URL.createObjectURL(
       new Blob([content], { type: "text/plain;charset=utf-8" }),

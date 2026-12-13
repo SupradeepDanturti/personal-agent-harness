@@ -8,11 +8,11 @@ import { descriptions, navigationGroups, type Navigate, type View } from "./navi
 
 const primary: {view:View;icon:string}[] = [
   {view:"Chat",icon:"chat"},{view:"History",icon:"search"},{view:"Memory",icon:"memory"},
-  {view:"Goals",icon:"goals"},{view:"Tasks",icon:"tasks"},{view:"Workflows",icon:"workflows"},
+  {view:"Library",icon:"folder"},{view:"Goals",icon:"goals"},{view:"Tasks",icon:"tasks"},{view:"Workflows",icon:"workflows"},
   {view:"Activity",icon:"activity"},{view:"Connections",icon:"connections"},
 ];
 const secondary: View[] = ["Inbox","Approvals","Schedules","Browser","Files","People","Repairs","Evidence"];
-const pageIcons: Partial<Record<View,string>> = {Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
+const pageIcons: Partial<Record<View,string>> = {Library:"folder",Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
 
 export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,onDisconnect,children}: {
   api:Api;runtime:Item;view:View;onNavigate:Navigate;mode:"light"|"dark";

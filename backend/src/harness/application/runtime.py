@@ -23,6 +23,7 @@ from harness.scheduling.cron import next_cron_time, next_interval_time
 from harness.scheduling.nightly_dreams import MAX_ATTEMPTS as DREAM_MAX_ATTEMPTS, SCHEDULE_ID as DREAM_SCHEDULE_ID, NightlyDreams
 from harness.persistence.store import LocalStore
 from harness.persistence.chat_turns import ACTIVE_TURN_STATES, ChatTurns
+from harness.knowledge.projects import Spaces
 from harness.persistence.message_reactions import MessageReactions
 from harness.agents.workflows import research_workflow, workflow_task_id
 from harness.agents.templates import WorkflowTemplates
@@ -242,6 +243,10 @@ class Runtime:
         if chat_turn_id:
             receipt['chatTurnId'] = chat_turn_id
             self.chat_turns.link_run(chat_turn_id, run_id)
+        title_scope = self.chat_turns.get(chat_turn_id) if chat_turn_id else None
+        title_revision = self.chats.get(title_scope['sessionId'])['titleRevision'] if title_scope else None
+        if title_scope:
+            context=(f"CURRENT CONVERSATION chat:{title_scope['sessionId']} (title origin: {self.chats.get(title_scope['sessionId'])['titleOrigin']}). Use chat_title to name a clear topic safely; use spaces to group related records.\n"+context)[:12000]
         recorded = False; epoch = self.privacy_epoch; memory_revision=self.store.revision()
         if task: context=(f"CURRENT TASK REFERENCE task:{task['id']}\n"+context)[:12000]
         self.model_tasks[key] = asyncio.current_task()
@@ -275,7 +280,7 @@ class Runtime:
             if operation=='memory_documents' and args.get('action')=='save':
                 if memory_revision!=self.store.revision(): raise ValueError('Memory privacy revision changed during this run')
                 args={**args,'privacyRevision':memory_revision}
-            return await self.operate(operation, args, task, read_only, run_receipt=receipt)
+            return await self.operate(operation, args, task, read_only, run_receipt={**receipt, **({'sourceMessageId': title_scope['userMessageId'], 'sourceSessionId': title_scope['sessionId'], 'titleRevision': title_revision} if title_scope else {})})
         def on_usage(input_tokens, output_tokens):
             nonlocal recorded
             self.store.finish_usage(run_id, input_tokens, output_tokens); recorded = True
@@ -408,11 +413,27 @@ class Runtime:
             return {**graph,'people':current,'relationships':[e for e in graph['relationships'] if not e['needsReview'] and e['source'] in valid and e['target'] in valid],
                 'withheldForSourceReview':[p['id'] for p in graph['people'] if p['needsReview']]}
         if operation == 'provider_read': return await self.providers.read(text(args.get('provider')), text(args.get('action')), args)
+        origin=dict(creator='assistant',sourceMessageId=run_receipt.get('sourceMessageId'),sourceTaskId=task_id,runId=run_receipt.get('runId'))
+        if operation == 'chat_title':
+            if not run_receipt.get('sourceSessionId'): raise ValueError('Titles can only be generated for the current conversation')
+            return self.chats.generate_title(run_receipt['sourceSessionId'],args.get('title'),run_receipt['titleRevision'],run_receipt['sourceMessageId'])
+        if operation == 'spaces':
+            spaces=Spaces(self.store,self.workspace)
+            if action=='list': return spaces.list()
+            if action=='read': return spaces.read(text(args.get('id')))
+            if action=='save': return spaces.save(args,origin)
+            raise ValueError('Unknown space action')
         if operation == 'goals':
-            if action == 'create': return self.store.create_goal(dict(title=text(args.get('title')), description=text(args.get('description')), steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'))]))
+            if action == 'create':
+                if set(args)-{'action','title','description','steps','parentId'}: raise ValueError('Invalid goal create fields')
+                return self.store.create_goal(dict(title=args.get('title'), description=args.get('description',''),parentId=args.get('parentId'),steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'))]),origin)
             if action == 'update':
+                if set(args)-{'action','id','title','description','status','steps','parentId','expectedRevision'}: raise ValueError('Invalid goal update fields')
                 if args.get('status') == 'completed' or any(s.get('status') == 'completed' for s in self.steps(args.get('steps'))): raise ValueError('Goal completion requires supporting evidence')
-                return self.store.update_goal(text(args.get('id')), {k: args[k] for k in ('status', 'steps') if k in args})
+                patch={k:v for k,v in args.items() if k not in ('action','id')}
+                if 'steps' in patch: patch['steps']=self.steps(patch['steps'])
+                return self.store.update_goal(text(args.get('id')),patch)
+            if action!='list': raise ValueError('Unknown goal action')
             return {'goals': self.store.list_goals()}
         if operation == 'complete_goal_step':
             goal = next((g for g in self.store.list_goals() if g['id'] == args.get('goalId')), None)

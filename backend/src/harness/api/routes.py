@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse, Response
 from harness.core.utils import text, dump, safe_error
 from harness.application.readiness import check as check_readiness
 from harness.integrations.failures import ConnectorFailure
+from harness.knowledge.projects import Spaces
 from harness.persistence.message_reactions import MessageReactions
 from harness.scheduling.nightly_dreams import SCHEDULE_ID as DREAM_SCHEDULE_ID
 
@@ -22,6 +23,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             await runtime.google.complete_auth(query.get('code', ''), query.get('state', ''))
             return Response('Google connected. Return to the assistant Connections tab.', media_type='text/plain')
         if method == 'GET':
+            if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).list())
+            if re.fullmatch(r'/spaces/[^/]+',route): return JSONResponse(Spaces(runtime.store,runtime.workspace).read(id_,opened=True))
             if re.fullmatch(r'/context-import-sources/[^/]+', route):
                 return JSONResponse(runtime.context_imports.source(id_))
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
@@ -111,6 +114,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(file)
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':
+            if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).save(body,owner=True),201)
             if route == '/readiness':
                 return JSONResponse(await check_readiness(runtime, body.get('check', 'local'),
                     allow_model_usage=body.get('allowModelUsage'), connector_id=body.get('connectorId')))
@@ -187,7 +191,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 ids = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', response))
                 if not isinstance(ids, list): raise ValueError('Semantic search returned an invalid selection')
                 return JSONResponse({'memories': [m for m in memories if m['id'] in ids[:10]], 'mode': 'gpt-6-luna-ranked', 'scope': 'saved memories'})
-            if route == '/goals': return JSONResponse(runtime.store.create_goal(dict(title=text(body.get('title')), description=text(body.get('description')), steps=runtime.steps(body.get('steps')))), 201)
+            if route == '/goals':
+                steps=runtime.steps(body.get('steps'))
+                if any(s.get('status')=='completed' for s in steps): raise ValueError('Step completion requires supporting evidence')
+                return JSONResponse(runtime.store.create_goal(dict(title=body.get('title'), description=body.get('description',''), steps=steps,parentId=body.get('parentId'))), 201)
             if re.fullmatch(r'/goals/[^/]+/run', route):
                 goal = next((g for g in runtime.store.list_goals() if g['id'] == id_ and g['status'] == 'active'), None)
                 if not goal: raise ValueError('Active goal not found')
@@ -261,7 +268,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 runtime.privacy_epoch+=1
                 runtime.repairs.create('correction','memory:'+id_,'User corrected a saved claim. Review related goals, summaries and derived advice; record evidence when repaired.')
                 await runtime.project_memory(); return JSONResponse(memory)
-            if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.update_goal(id_, {k: body[k] for k in ('title', 'status', 'steps') if k in body}))
+            if re.fullmatch(r'/spaces/[^/]+',route): return JSONResponse(Spaces(runtime.store,runtime.workspace).save({**body,'id':id_},owner=True))
+            if re.fullmatch(r'/goals/[^/]+', route):
+                if 'steps' in body and any(s.get('status')=='completed' for s in runtime.steps(body['steps'])): raise ValueError('Step completion requires supporting evidence')
+                return JSONResponse(runtime.store.update_goal(id_,body))
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
             if re.fullmatch(r'/context-import-sources/[^/]+', route):

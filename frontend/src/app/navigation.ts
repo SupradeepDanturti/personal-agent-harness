@@ -1,6 +1,7 @@
 export const views = [
   "Chat",
   "Goals",
+  "Library",
   "Memory",
   "History",
   "People",
@@ -38,12 +39,13 @@ export function readDestination(): Destination {
 }
 export const navigationGroups: { label: string; items: readonly View[] }[] = [
   { label: "Everyday", items: ["Chat", "Inbox", "Approvals"] },
-  { label: "Your work", items: ["Goals", "Tasks", "Workflows", "Schedules"] },
+  { label: "Your work", items: ["Library", "Goals", "Tasks", "Workflows", "Schedules"] },
   { label: "Your knowledge", items: ["History", "Memory", "People", "Files"] },
   { label: "Tools & settings", items: ["Browser", "Connections", "Activity", "Repairs", "Evidence"] },
 ];
 export const descriptions: Record<View, string> = {
   Chat: "A little context. A clear next step.",
+  Library: "Related conversations, documents, artifacts and goals.",
   Goals: "A plan, its progress, and the next useful step.",
   Memory: "What your assistant knows, and why it knows it.",
   Schedules: "Work that starts at the right time.",
