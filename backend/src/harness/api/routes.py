@@ -257,7 +257,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 runtime.privacy_epoch+=1
                 runtime.repairs.create('correction','memory:'+id_,'User corrected a saved claim. Review related goals, summaries and derived advice; record evidence when repaired.')
                 await runtime.project_memory(); return JSONResponse(memory)
-            if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.update_goal(id_, {k: body[k] for k in ('title', 'status', 'steps') if k in body}))
+            if re.fullmatch(r'/goals/[^/]+', route):
+                unknown = set(body) - {'title', 'description', 'status', 'steps'}
+                if unknown: raise ValueError(f'Unsupported goal fields: {sorted(unknown)}')
+                return JSONResponse(runtime.store.update_goal(id_, body))
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
             if re.fullmatch(r'/context-import-sources/[^/]+', route):

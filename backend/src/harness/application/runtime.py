@@ -415,7 +415,10 @@ class Runtime:
             if action == 'create': return self.store.create_goal(dict(title=text(args.get('title')), description=text(args.get('description')), steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'))]))
             if action == 'update':
                 if args.get('status') == 'completed' or any(s.get('status') == 'completed' for s in self.steps(args.get('steps'))): raise ValueError('Goal completion requires supporting evidence')
-                return self.store.update_goal(text(args.get('id')), {k: args[k] for k in ('status', 'steps') if k in args})
+                patch = {k: v for k, v in args.items() if k not in ('action', 'id')}
+                unknown = set(patch) - {'title', 'description', 'status', 'steps'}
+                if unknown: raise ValueError(f'Unsupported goal fields: {sorted(unknown)}')
+                return self.store.update_goal(text(args.get('id')), patch)
             return {'goals': self.store.list_goals()}
         if operation == 'complete_goal_step':
             goal = next((g for g in self.store.list_goals() if g['id'] == args.get('goalId')), None)

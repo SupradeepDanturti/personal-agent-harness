@@ -1,0 +1,63 @@
+"""Goal title and description edits (issue #49)."""
+# Import the module, not the class, so unittest does not run its tests again here.
+from tests import test_runtime
+from tests.offline_loop import OfflineAsyncCase
+
+
+class GoalEditTests(OfflineAsyncCase):
+    # Borrow the temporary database and fake model used by the runtime tests.
+    asyncSetUp = test_runtime.RuntimeTests.asyncSetUp
+    asyncTearDown = test_runtime.RuntimeTests.asyncTearDown
+    runner = test_runtime.RuntimeTests.runner
+    request = test_runtime.RuntimeTests.request
+
+    def make_goal(self):
+        return self.runtime.store.create_goal(dict(title='Plan the festival', description='Choose a day'))
+
+    def saved(self, goal):
+        return next(g for g in self.runtime.store.list_goals() if g['id'] == goal['id'])
+
+    async def test_agent_can_edit_title_and_description(self):
+        goal = self.make_goal()
+        await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'],
+                                             'title': 'Plan the kite festival', 'description': 'Confirm the venue'})
+        self.assertEqual(self.saved(goal)['title'], 'Plan the kite festival')
+        self.assertEqual(self.saved(goal)['description'], 'Confirm the venue')
+
+    async def test_owner_route_can_edit_description(self):
+        goal = self.make_goal()
+        status, _ = await self.request(f"/goals/{goal['id']}", {'description': 'Confirm the venue'}, 'PATCH')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.saved(goal)['description'], 'Confirm the venue')
+
+    async def test_invalid_title_changes_nothing(self):
+        goal = self.make_goal()
+        with self.assertRaisesRegex(ValueError, 'title'):
+            await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'],
+                                                 'title': '', 'status': 'paused'})
+        self.assertEqual(self.saved(goal)['status'], 'active')
+
+    async def test_bad_edits_are_rejected_by_both_routes(self):
+        goal = self.make_goal()
+        cases = [({}, 'No goal fields'), ({'titel': 'Typo'}, 'Unsupported'),
+                 ({'description': None}, 'must be text'), ({'description': 123}, 'must be text')]
+        for patch, message in cases:
+            with self.subTest(route='agent', patch=patch), self.assertRaisesRegex(ValueError, message):
+                await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], **patch})
+            with self.subTest(route='app', patch=patch):
+                status, body = await self.request(f"/goals/{goal['id']}", patch, 'PATCH')
+                self.assertGreaterEqual(status, 400)
+                self.assertRegex(body['error'], message)
+        self.assertEqual(self.saved(goal), goal)
+
+    async def test_description_can_be_cleared(self):
+        goal = self.make_goal()
+        await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'description': ''})
+        self.assertEqual(self.saved(goal)['description'], '')
+
+    async def test_agent_cannot_mark_a_step_completed(self):
+        goal = self.make_goal()
+        steps = [{'id': 'one', 'title': 'Book the venue', 'status': 'completed'}]
+        with self.assertRaisesRegex(ValueError, 'evidence'):
+            await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': steps})
+        self.assertEqual(self.saved(goal)['steps'], [])

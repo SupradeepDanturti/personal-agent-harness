@@ -595,9 +595,18 @@ class LocalStore:
     def update_goal(self,id,patch):
         r=self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone()
         if not r: raise ValueError('Goal not found')
-        n={**self._goal(r),**patch}; _req(n['title'],'Goal title',200); self._validate_steps(n['steps'])
+        if not patch: raise ValueError('No goal fields to change')
+        unknown=set(patch)-{'title','description','status','steps'}
+        if unknown: raise ValueError(f'Unsupported goal fields: {sorted(unknown)}')
+        current_goal = self._goal(r)
+        n={**current_goal,**patch}; self._validate_title(n['title']); self._validate_description(n['description']); self._validate_steps(n['steps'])
         if n['status'] not in ('active','paused','completed','cancelled'): raise ValueError('Invalid goal status')
         self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+    def _validate_title(self, title):
+        _req(title,'Goal title',200)
+    def _validate_description(self, description):
+        # Empty text is allowed: a goal can have no description.
+        if not isinstance(description,str): raise ValueError('Goal description must be text')
     def _validate_steps(self,steps):
         if not isinstance(steps,list) or len(steps)>100: raise ValueError('Invalid goal steps')
         ids=set()
