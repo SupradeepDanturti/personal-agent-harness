@@ -58,9 +58,9 @@ export function ReportDownload({ api, path, inPanel = false }: { api: Api; path:
   };
   return <div className="button-row">
     {!inPanel && open && <button type="button" className="report-card" aria-label="Open research artifact" onClick={() => open(path)}>
-      <span>MD</span><strong>{path.startsWith("reports/workflow-") ? "Research report" : path.split("/").pop()}</strong><span aria-hidden="true">›</span>
+      <span>{path.endsWith(".html") ? "HTML" : "MD"}</span><strong>{path.startsWith("reports/workflow-") ? "Research report" : path.split("/").pop()}</strong><span aria-hidden="true">›</span>
     </button>}
-    <Button label={inPanel ? "Download" : "Download Markdown report"} isDisabled={busy} onClick={() => void download()} />
+    <Button label={inPanel ? "Download" : path.endsWith(".html") ? "Download HTML report" : "Download Markdown report"} isDisabled={busy} onClick={() => void download()} />
     {error && <span role="alert">{error}</span>}
   </div>;
 }

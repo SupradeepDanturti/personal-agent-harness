@@ -48,6 +48,12 @@ the conversation. The address preserves the open panel across reloads.
 Use **Download Markdown report** to save a copy. The same file is in the
 workspace's `reports` folder.
 
+Ask for an HTML report in the original request or follow up on a completed
+report with “Write it in HTML”. A conversion workflow reads the saved Markdown,
+checks the source version and renders a separate HTML file locally. It uses
+the full report and makes no additional model calls. Reply to the original
+research acknowledgment to select a specific earlier report.
+
 ## Editing and discussing artifacts
 
 Open a saved Markdown or HTML file from Files or follow a workspace-relative

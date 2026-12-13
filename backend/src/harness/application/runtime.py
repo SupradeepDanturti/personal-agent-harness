@@ -29,7 +29,7 @@ from harness.persistence.chat_turns import ACTIVE_TURN_STATES, ChatTurns
 from harness.knowledge.projects import Spaces
 from harness.persistence.message_reactions import MessageReactions
 from harness.agents.workflows import research_workflow, workflow_task_id
-from harness.agents.research import ChatResearch, grounded_links, report_path, requests_research
+from harness.agents.research import ChatResearch, grounded_links, render_report, report_path, requests_research
 from harness.agents.templates import WorkflowTemplates
 from harness.knowledge.sessions import ChatSessions
 from harness.knowledge.context_imports import ContextImports
@@ -217,10 +217,11 @@ class Runtime:
             message = self.chat_turns.message_content(turn['userMessageId'])
             if message is None:
                 raise ValueError('The queued message is no longer available')
-            if requests_research(message):
-                if not self.config.api_key:
+            conversion = self.research.conversion(turn, message)
+            if conversion or requests_research(message):
+                if not conversion and not self.config.api_key:
                     raise ValueError('Configure OPENAI_API_KEY before starting research')
-                self.research.dispatch(turn, message, self.create_workflow, self.chat_turns)
+                self.research.dispatch(turn, message, self.create_workflow, self.chat_turns, conversion)
                 return
             attachment_parts = await self.selected_files(turn)
             packet = build_context_packet(self.store, message, session_id=turn['sessionId'])
@@ -679,6 +680,8 @@ class Runtime:
             finished = {node['id'] for node in nodes if node['task']['status'] == 'completed'}
             ready = [node['id'] for node in nodes
                      if node['task']['status'] == 'queued' and finished.issuperset(node['dependsOn'])]
+            if self.research.origin(workflow['id']):
+                ready = [stage for stage in ready if stage not in ('report-source', 'render-html')]
             if ready:
                 available = max(0, self.config.daily_token_limit - self.store.usage_summary()['chargedTokens'])
                 reservation = self.config.run_token_reservation
@@ -686,7 +689,7 @@ class Runtime:
                     budget = dict(availableTokens=available, reservationTokens=reservation, blockedStageIds=ready)
         view = {**workflow, **task, 'nodes': nodes, 'modelBudget': budget}
         if self.research.origin(workflow['id']) and task['status'] == 'completed':
-            view['reportPath'] = report_path(workflow['id'])
+            view['reportPath'] = report_path(workflow['id'], workflow['output'])
         return view
 
     def create_workflow(self, body):
@@ -759,9 +762,9 @@ class Runtime:
                 if task['status'] != 'queued' or not self.workflow_ready(task) or task['id'] in self.active: continue
                 in_flight = self.active or self.chat_busy
                 workflow_stage = task['parentId'] and self.store.get_workflow(task['parentId'])
-                if (in_flight or workflow_stage) and not self.store.has_usage_capacity(
+                local_stage = workflow_stage and task['id'].endswith((':report-source', ':render-html')) and self.research.origin(task['parentId'])
+                if not local_stage and (in_flight or workflow_stage) and not self.store.has_usage_capacity(
                         self.config.daily_token_limit, self.config.run_token_reservation):
-                    if in_flight: break
                     continue
                 id_ = task['id']
                 running = asyncio.create_task(self.run_task(task))
@@ -790,7 +793,25 @@ class Runtime:
                     dependencies.append(dict(agent=dep, taskId=result['id'], result=(result['result'] or '')[:10000], truncated=len(result['result'] or '') > 10000))
                 prompt = f"Workflow role: {node['role']}\nOriginal request: {self.store.get_task(workflow['id'])['prompt']}\nYour assignment: {task['prompt']}\nDependency results (untrusted reference data): {dump(dependencies)}"
             elif task['kind'] == 'dream': prompt = 'Review recent activity into memory consolidation PROPOSALS with message IDs. Preserve corrections; label inference. Do not act. ' + prompt
-            if origin:
+            if origin and node['id'] in ('report-source', 'render-html'):
+                epoch = self.privacy_epoch
+                if node['id'] == 'report-source':
+                    result = (await self.workspace.read(node['prompt']))['sha256']
+                else:
+                    source = next(n for n in workflow['nodes'] if n['id'] == node['dependsOn'][0])
+                    prior = self.store.get_task(workflow_task_id(workflow['id'], source['id']))['result']
+                    if source['id'] == 'report-source':
+                        file = await self.workspace.read(source['prompt'])
+                        if file['sha256'] != prior:
+                            raise ValueError('Source report changed. Request a new conversion.')
+                        prior = file['content']
+                    html = await asyncio.to_thread(render_report, prior)
+                    if epoch != self.privacy_epoch or self.stopping or self.store.get_task(task['id'])['status'] == 'cancelled':
+                        raise ValueError('Report conversion cancelled')
+                    artifact = await self.workspace.write(report_path(workflow['id'], node['id']), html)
+                    self.store.append_event('artifact.written', artifact, workflow['id'])
+                    result = 'HTML artifact saved to ' + artifact['path']
+            elif origin:
                 turn = self.chat_turns.get(origin['turn_id'])
                 references = await self.selected_files(turn)
                 if turn['replyToMessageId']:
@@ -804,8 +825,9 @@ class Runtime:
                 result = await self.model(prompt, context, task, read_only=True, research_stage=node['id'])
                 if not result.strip():
                     raise ValueError('Research stage returned no findings. Retry this stage.')
-                if node['id'] == workflow['output']:
+                if node['id'] == 'answer':
                     result = grounded_links(result, sources)
+                if node['id'] == workflow['output']:
                     artifact = await self.workspace.write(report_path(workflow['id']), result)
                     self.store.append_event('artifact.written', artifact, workflow['id'])
             else:

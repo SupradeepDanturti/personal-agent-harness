@@ -19,6 +19,7 @@ dependencies = [
   "dcrypt==0.0.6",
   "mcp==1.30.0",
   "jsonschema>=4.20,<5",
+  "markdown-it-py>=4,<5",
 ]
 
 [project.scripts]

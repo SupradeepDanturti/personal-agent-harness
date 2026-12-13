@@ -153,7 +153,10 @@ class WorkspaceService:
                     pass
         record_action_dispatch()
         await asyncio.to_thread(store)
-        return {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        result = {"path": path, "size": len(data)}
+        if expected_sha256 is not None:
+            result["sha256"] = hashlib.sha256(data).hexdigest()
+        return result
 
     async def remove(self, path: str) -> None:
         target = self._checked(path)

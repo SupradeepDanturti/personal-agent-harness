@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from harness.agents.capabilities import AgentCapabilities
 from harness.agents.runner import run_assistant
-from harness.agents.research import requests_research
+from harness.agents.research import html_followup, requests_research
 from tests import test_runtime
 from tests.offline_loop import OfflineAsyncCase
 
@@ -23,6 +23,10 @@ class ResearchTests(OfflineAsyncCase):
             await asyncio.sleep(0)
 
     async def test_explicit_intent(self):
+        for phrase in ('write it in html', 'artifact I mean in html format', 'Convert that report into HTML please'):
+            self.assertTrue(html_followup(phrase), phrase)
+        for phrase in ('Explain HTML', 'No HTML please', 'Write it in HTML about a different subject', 'Do not export HTML'):
+            self.assertFalse(html_followup(phrase), phrase)
         for phrase in ('What kind and how? "A game on Steam"\nresearch on this. deep research with examples',
                        'Can you do in-depth research on battery recycling?', 'Please research this thoroughly'):
             self.assertTrue(requests_research(phrase), phrase)
@@ -102,6 +106,45 @@ class ResearchTests(OfflineAsyncCase):
         self.assertNotIn('/wrong', workflow['result'])
         self.assertEqual((await self.runtime.workspace.read(job['reportPath']))['content'], workflow['result'])
         self.assertEqual(len([e for e in self.runtime.store.list_events() if e['type']=='artifact.written']), 1)
+
+    async def test_html_followup_uses_full_report_without_new_model_calls(self):
+        calls = []
+        async def runner(config, prompt, context, caps):
+            calls.append(caps.research_stage)
+            caps.on_usage(1, 1)
+            if caps.research_stage == 'answer':
+                return '# Report\n\n' + 'word ' * 2400 + '\n\n| Item | Cost |\n|---|---|\n| Last row | $12 |\n\n<script>unsafe()</script>'
+            return 'Notes'
+        self.runtime.runner = runner
+        session = self.runtime.chats.create({})['id']
+        await self.request('/chat', {'sessionId': session, 'message': 'Deep research with examples'})
+        await self.finish_stages()
+        self.runtime.store.add_message('assistant', '```html\n<html>truncated', session_id=session)
+        for index, prompt in enumerate(('write it in html', 'artifact I mean in html format')):
+            body = {'sessionId': session, 'message': prompt, 'requestId': f'conversion-{index}'}
+            status, first = await self.request('/chat', body)
+            self.assertEqual(status, 200, first)
+            self.assertIn('converting', first['message'])
+            self.assertEqual((await self.request('/chat', body))[1], first)
+            await self.finish_stages()
+            page = (await self.request('/chat-sessions/'+session+'/messages'))[1]
+            job = page['messages'][-1]['research']
+            self.assertTrue(job['reportPath'].endswith('.html'))
+            html = (await self.runtime.workspace.read(job['reportPath']))['content']
+            self.assertIn('<td>Last row</td>', html)
+            self.assertNotIn('<script>', html)
+            self.assertTrue(html.endswith('</html>'))
+        self.assertEqual(len(calls), 4)
+        await self.request('/chat', {'message': 'write it in html'})
+        self.assertIsNone(calls[-1])
+
+    async def test_research_can_request_html_from_the_start(self):
+        await self.request('/chat', {'message': 'Deep research on public parks as an HTML report'})
+        await self.finish_stages()
+        job = (await self.request('/chat-sessions/legacy/messages'))[1]['messages'][-1]['research']
+        self.assertEqual(job['status'], 'completed')
+        self.assertTrue(job['reportPath'].endswith('.html'))
+        self.assertIn('</html>', (await self.runtime.workspace.read(job['reportPath']))['content'])
 
     async def test_retry_and_cancel(self):
         write = self.runtime.workspace.write
