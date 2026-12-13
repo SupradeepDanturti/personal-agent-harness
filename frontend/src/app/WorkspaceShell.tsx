@@ -23,13 +23,20 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
   const [report,setReport]=useState("");
   const previousFocus=useRef<HTMLElement | null>(null);
   useEffect(()=>{
-    const id = new URLSearchParams(window.location.hash.split("?")[1]).get("report");
+    const params = new URLSearchParams(window.location.hash.split("?")[1]);
+    const id = params.get("report");
+    const artifact = params.get("artifact");
+    if (artifact && /\.(md|html)$/i.test(artifact) && !artifact.startsWith("memory/")) {
+      setReport(artifact);
+      return;
+    }
     setReport((view==="Chat" || view==="Workflows") && id && /^workflow-[a-f0-9-]{36}$/.test(id) ? "reports/" + id + ".md" : "");
   },[view, window.location.hash]);
   const closeReport=()=>{
     const [route, query] = window.location.hash.split("?");
     const params = new URLSearchParams(query);
-    if (params.has("report")) {
+    if (params.has("report") || params.has("artifact")) {
+      params.delete("artifact");
       params.delete("report");
       window.history.replaceState(window.history.state, "", route + (params.size ? "?" + params : ""));
     }
@@ -120,14 +127,17 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
             previousFocus.current=document.activeElement as HTMLElement;
             const [route, query] = window.location.hash.split("?");
             const params = new URLSearchParams(query);
-            params.set("report", path.slice("reports/".length, -3));
+            params.delete("report");
+            params.delete("artifact");
+            if (/^reports\/workflow-[a-f0-9-]{36}\.md$/.test(path)) params.set("report", path.slice("reports/".length, -3));
+            else params.set("artifact", path);
             window.history.replaceState(window.history.state, "", (route || "#/chat") + "?" + params);
             setReport(path);
           }}>
             <ChatActions.Provider value={{ settings: () => setSettingsOpen(true), navigate }}>{children}</ChatActions.Provider>
           </OpenReport.Provider>
         </div>
-        {report ? <ArtifactPanel key={report} api={api} path={report} close={closeReport}/> :
+        {report ? <ArtifactPanel key={report} api={api} path={report} navigate={navigate} close={closeReport}/> :
           view==="Chat"&&panelOpen&&<CompanionPanel api={api} runtime={runtime} onNavigate={navigate} onClose={()=>setPanelOpen(false)}/>}
       </div>
     </main>

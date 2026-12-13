@@ -256,7 +256,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/browser/navigate': return JSONResponse(await runtime.browser.navigate(text(body.get('url'))))
             if route == '/files':
                 if text(body.get('path')).startswith('memory/'): raise ValueError('Managed memory files must be edited in Memory')
-                return JSONResponse(await runtime.workspace.write(text(body.get('path')), text(body.get('content'))), 201)
+                return JSONResponse(await runtime.workspace.write(text(body.get('path')), text(body.get('content')),
+                                          expected_sha256=body.get('expectedSha256')), 201)
             if route == '/connections/google/start': return JSONResponse({'url': runtime.google.begin_auth()['url']})
             if route == '/context/compact': return JSONResponse(await runtime.compact_history(body.get('sessionId','legacy')))
             if route == '/dreams/apply':

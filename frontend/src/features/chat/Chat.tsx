@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "../../components/controls";
@@ -10,10 +10,20 @@ import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
 import { Commands } from "./Commands";
-import { ResearchReport } from "../workflows/ResearchReport";
+import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
 const markdownPlugins = [remarkGfm];
-const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
+function ArtifactLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const open = useContext(OpenReport);
+  if (open && href && /^[\w-][\w./%-]*\.(md|html)$/i.test(href) && !href.startsWith("memory/")) {
+    try {
+      const path = decodeURIComponent(href);
+      return <button type="button" className="report-card" onClick={() => open(path)}>{children}</button>;
+    } catch { return <>{children}</>; }
+  }
+  return <a href={href}>{children}</a>;
+}
+const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null, a: ArtifactLink };
 type MessagePage = { messages: Item[]; hasMore: boolean; nextBefore: string };
 const emptyMessagePage: MessagePage = { messages: [], hasMore: false, nextBefore: "" };
 

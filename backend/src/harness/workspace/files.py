@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -36,6 +37,7 @@ class WorkspaceService:
     def __init__(self, root: Path, docker_enabled: bool = False, docker_image: str = "python:3.12-slim"):
         Path(root).mkdir(parents=True, exist_ok=True)
         self.root = Path(root).resolve(strict=True)
+        self._write_lock = threading.Lock()
         self.docker_enabled = docker_enabled
         self.docker_image = docker_image
 
@@ -101,7 +103,7 @@ class WorkspaceService:
                 raise ValueError("Artifact exceeds the 1 MiB limit")
             return raw.decode("utf-8"), info.st_size
         content, size = await asyncio.to_thread(load)
-        return {"path": path, "content": content, "size": size}
+        return {"path": path, "content": content, "size": size, "sha256": hashlib.sha256(content.encode()).hexdigest()}
 
     async def matching_file_digests(self, expected: dict[str, bytes]) -> set[str]:
         """Check projected files in one worker call, including same-size edits."""
@@ -122,7 +124,7 @@ class WorkspaceService:
             return result
         return await asyncio.to_thread(matching)
 
-    async def write(self, path: str, content: str) -> dict[str, Any]:
+    async def write(self, path: str, content: str, *, expected_sha256: str | None = None) -> dict[str, Any]:
         if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_BYTES:
             raise ValueError("Artifact exceeds the 1 MiB limit")
         self._relative(path)
@@ -139,7 +141,11 @@ class WorkspaceService:
                     os.chmod(temporary, 0o600)
                 except OSError:
                     pass
-                _retry_sharing_violation(lambda: os.replace(temporary, target))
+                with self._write_lock:
+                    if expected_sha256 is not None:
+                        if not target.is_file() or target.stat().st_size > MAX_BYTES or hashlib.sha256(target.read_bytes()).hexdigest() != expected_sha256:
+                            raise ValueError("Artifact changed since opening. Your draft is preserved. Reload or save a copy.")
+                    _retry_sharing_violation(lambda: os.replace(temporary, target))
             finally:
                 try:
                     _retry_sharing_violation(temporary.unlink)
@@ -147,7 +153,7 @@ class WorkspaceService:
                     pass
         record_action_dispatch()
         await asyncio.to_thread(store)
-        return {"path": path, "size": len(data)}
+        return {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
     async def remove(self, path: str) -> None:
         target = self._checked(path)

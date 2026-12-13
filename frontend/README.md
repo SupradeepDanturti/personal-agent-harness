@@ -48,6 +48,20 @@ the conversation. The address preserves the open panel across reloads.
 Use **Download Markdown report** to save a copy. The same file is in the
 workspace's `reports` folder.
 
+## Editing and discussing artifacts
+
+Open a saved Markdown or HTML file from Files or follow a workspace-relative
+link in a chat. Use **Edit** for source text, **Preview** to inspect the draft,
+and **Save changes** to update the file. Drafts stay in this browser tab until
+saved or discarded. A version check blocks a stale panel from overwriting
+newer contents. Download retrieves the saved file.
+
+Select text and choose **Ask agent about selection** to add a quote and its
+file path to the current chat draft. From Files and Workflows the destination
+is Main chat. Review the draft and send it when ready. Static HTML previews
+allow inline styles and embedded raster images. Scripts, active forms,
+external resources and navigation are disabled inside the preview.
+
 ```text
 src/
   app/          App shell, navigation and session wiring
