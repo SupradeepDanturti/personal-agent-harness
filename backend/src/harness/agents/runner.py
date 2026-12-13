@@ -77,13 +77,14 @@ async def run_assistant(config: Any, prompt: str, context: str,
     set_tracing_disabled(True)
     if proxy:
         from dataclasses import replace
-        from harness.integrations.models import proxy_url, selected_config
+        from harness.integrations.models import proxy_url, selected_config, account_transport, ACCOUNT_PREFIX
         selected_config(config, config.model)
         if caps.research_stage:
             raise ValueError('Research requires native hosted web search, which is unavailable for LiteLLM models')
         caps = replace(caps, web_search=False)
         client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
-                             http_client=AsyncClient(trust_env=False, follow_redirects=False))
+                             http_client=AsyncClient(trust_env=False, follow_redirects=False,
+                                                     transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None))
     else:
         client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
     provider = OpenAIProvider(openai_client=client, use_responses=not proxy)
@@ -139,7 +140,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
     if caps.research_stage:
         settings = ModelSettings(max_tokens=8000 if caps.research_stage == 'answer' else 6000,
                                  response_include=['web_search_call.action.sources'] if caps.web_search else None)
-    agent = Agent(name="Personal assistant", model=config.model[8:] if proxy else "gpt-6-luna", instructions=instructions,
+    agent = Agent(name="Personal assistant", model=config.model[8:].removeprefix("account/") if proxy else "gpt-6-luna", instructions=instructions,
                   tools=tools, model_settings=settings,
                   tool_use_behavior=finish_on_reaction if caps.react_to_message else "run_llm_again")
     try:

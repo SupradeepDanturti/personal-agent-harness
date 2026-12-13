@@ -89,7 +89,9 @@ jobs:
       - name: Reject tracked credential and runtime files
         run: python scripts/check-private-files.py
       - name: Verify standalone provider configuration
-        run: python -m unittest discover -s gateway/tests -v
+        run: |
+          docker build -t personal-agent-harness:model-accounts gateway
+          docker run --rm --network none -e PYTHONPATH=/srv -v "${PWD}/gateway/tests:/project/gateway/tests:ro" -v "${PWD}/scripts/model-gateway.py:/project/scripts/model-gateway.py:ro" --entrypoint python personal-agent-harness:model-accounts -m unittest discover -s /project/gateway/tests -v
       - name: Check that the offline project guide is current
         run: python scripts/build-project-guide.py --check
       - run: uv run --locked --directory backend python -m compileall -q src
