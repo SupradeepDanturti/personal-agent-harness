@@ -165,6 +165,16 @@ class DiscoveryTests(OfflineAsyncCase):
         self.assertEqual(records[0]['messages'], [])
         self.assertNotIn('FORGOTTEN_CLAIM_MARKER', json.dumps(records))
 
+    async def test_export_accepts_valid_nightly_document_source_references(self):
+        source = self.runtime.documents.save(dict(path='memory/agent/reviewed.md', content='Unselected source document', sourceIds=[]),
+                                             owner=True, privacy_revision=self.store.revision())
+        dream = self.runtime.documents.save(dict(path='memory/dreams/2026-12-12.md', content='Selected nightly document',
+                                                sourceIds=['document:' + source['id']]), nightly=True, privacy_revision=self.store.revision())
+        records = self.runtime.readable_export.records([dict(kind='document', id=dream['id'])])
+        self.assertEqual(len(records), 1)
+        self.assertNotIn('Unselected source document', json.dumps(records))
+        self.assertIn('document:' + source['id'], json.dumps(records))
+
     async def test_export_selection_reactions_safe_manifest_and_revision_conflict(self):
         other = self.runtime.chats.create({'title': 'Unrelated PRIVATE_MARKER'})
         self.store.add_message('user', 'UNRELATED_BODY_MARKER', session_id=other['id'])

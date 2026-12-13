@@ -60,7 +60,7 @@ class ReadableExport:
             elif kind == 'document':
                 document = self.runtime.documents.read(identifier)
                 if document['needsReview']: raise ValueError('Selected document needs review; export cancelled')
-                if document['sourceIds']: self.runtime.documents.sources(document['sourceIds'])
+                if document['sourceIds']: self.runtime.documents.sources(document['sourceIds'], nightly=document['path'].startswith('memory/dreams/'))
                 record = dict(kind=kind, document=document)
             else: raise ValueError('Unsupported export kind')
             encoded = json.dumps(record, ensure_ascii=False)
