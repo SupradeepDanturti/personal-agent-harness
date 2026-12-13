@@ -91,3 +91,43 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+.message-reaction-picker .reaction-more {
+  grid-column: 1 / -1;
+  aspect-ratio: auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.message-reaction-picker.expanded {
+  display: block;
+  width: min(280px, calc(100vw - 40px));
+  max-height: min(360px, 60vh);
+  overflow: auto;
+}
+.reaction-browser {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+}
+.reaction-browser label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+.reaction-browser input,
+.reaction-browser select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 32px;
+  background: var(--ws-card);
+  color: var(--ws-text);
+  border: 1px solid var(--ws-line);
+  border-radius: 6px;
+}
+.reaction-browser-choices {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
