@@ -151,6 +151,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const loading = loadingSessions || Boolean(selected && loadedSelection !== selected);
   const disabled = busy || loading || Boolean(selected && (sessionId ?? "legacy") !== selected);
   const messageTurns = new Map(turns.map((turn) => [turn.userMessageId, turn]));
+  const responseTurns = new Map(turns.filter(turn => turn.assistantMessageId).map(turn => [turn.assistantMessageId, turn]));
   const quotes = replyQuotes(messages, messageTurns);
   const runningTurn = turns.find((turn) => turn.status === "running");
   const queuedCount = turns.filter((turn) => turn.status === "queued").length;
@@ -539,6 +540,9 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               {!readOnly && current && <div className="chat-suggestions">{["Help me plan my week", "What do you remember about me?", "Help me break down a goal"].map((prompt) => <button key={prompt} disabled={disabled || !selected} onClick={() => editDraft(prompt)}>{prompt}</button>)}</div>}
             </div> : messages.map((message, index) => {
               const turn = messageTurns.get(message.id) ?? obj(message.turn);
+              const response = responseTurns.get(message.id);
+              const requested = txt(response?.modelId).replace(/^litellm:(account\/)?/, "");
+              const reported = txt(obj(response?.context).reportedModel);
               const quote = quotes.get(message.id);
               const explicitReply = obj(turn.replyTo);
               return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index} data-message-id={txt(message.id)} tabIndex={-1} data-highlighted={message.id === messageId || undefined}>
@@ -559,6 +563,11 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
                   </div>}
                   {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
                   <div className="chat-message-actions">
+                    {requested && txt(response?.modelId).startsWith("litellm:") && !message.research && <details className="message-model">
+                      <summary>{reported || "Requested " + requested}</summary>
+                      <div>Requested {requested}</div>
+                      <div>{reported ? "Gateway reported " + reported : "Response model unavailable"}</div>
+                    </details>}
                     {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}>Reply</button>}
                     <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
                     {message.id ? <MessageReactions api={api} sessionId={selected} message={message} readOnly={readOnly} onChange={(reactions) => {

@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -23,9 +22,9 @@ class FakeAuthenticator:
             raise RuntimeError("sensitive-token")
         return {"user_code": "SAFE-CODE"}
 
-    def _poll_for_authorization_code(self, device):
+    async def poll(self, device):
         if self.gate:
-            self.gate.wait(2)
+            await self.gate.wait()
         return {"authorization_code": "secret"}
 
     def _exchange_code_for_tokens(self, authorization):
@@ -45,9 +44,12 @@ class DeviceLoginTests(unittest.IsolatedAsyncioTestCase):
         FakeAuthenticator.gate = None
         FakeAuthenticator.failure = False
         self.login = DeviceLogin()
+        self.poll = patch('device_login.wait_for_approval', self.login._authenticator.poll)
+        self.poll.start()
 
     async def asyncTearDown(self):
         await self.login.disconnect()
+        self.poll.stop()
         self.authenticator.stop()
         self.environment.stop()
         self.temporary.cleanup()
@@ -70,7 +72,7 @@ class DeviceLoginTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
 
     async def test_cancel_prevents_late_persistence(self):
-        gate = threading.Event()
+        gate = asyncio.Event()
         FakeAuthenticator.gate = gate
         await self.login.connect("gpt-5.4")
         await self.wait_until(lambda: "code" in self.login.status())
@@ -90,7 +92,7 @@ class DeviceLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("sensitive-token", json.dumps(self.login.status()))
 
     async def test_expiry_clears_device_code(self):
-        gate = threading.Event()
+        gate = asyncio.Event()
         FakeAuthenticator.gate = gate
         with patch("device_login.DEVICE_CODE_TIMEOUT_SECONDS", 0.05):
             await self.login.connect("gpt-5.4")

@@ -5,7 +5,24 @@ import re
 import time
 from pathlib import Path
 
-from litellm.llms.chatgpt.authenticator import Authenticator, DEVICE_CODE_TIMEOUT_SECONDS
+import httpx
+from litellm.llms.chatgpt.authenticator import (
+    Authenticator, CHATGPT_DEVICE_TOKEN_URL, DEVICE_CODE_POLL_SLEEP_SECONDS, DEVICE_CODE_TIMEOUT_SECONDS,
+)
+
+
+async def wait_for_approval(device):
+    interval = max(int(device.get('interval', 5)), DEVICE_CODE_POLL_SLEEP_SECONDS)
+    payload = {key: device[key] for key in ('device_auth_id', 'user_code')}
+    async with httpx.AsyncClient(trust_env=False, timeout=20) as client:
+        while True:
+            await asyncio.sleep(interval)
+            response = await client.post(CHATGPT_DEVICE_TOKEN_URL, json=payload)
+            if response.status_code in (403, 404):
+                continue
+            response.raise_for_status()
+            data = response.json()
+            return {key: data[key] for key in ('authorization_code', 'code_challenge', 'code_verifier')}
 
 
 class DeviceLogin:
@@ -74,7 +91,7 @@ class DeviceLogin:
                 if generation != self._generation:
                     return
                 self._code = device["user_code"]
-                authorization = await asyncio.to_thread(self._authenticator._poll_for_authorization_code, device)
+                authorization = await wait_for_approval(device)
                 if generation != self._generation:
                     return
                 tokens = await asyncio.to_thread(self._authenticator._exchange_code_for_tokens, authorization)

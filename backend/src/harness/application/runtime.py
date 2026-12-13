@@ -349,6 +349,9 @@ class Runtime:
             self.store.finish_usage(run_id, input_tokens, output_tokens); recorded = True
         def on_usage_details(details):
             ensure_active()
+            if chat_turn_id and details.get('reportedModel'):
+                packet = self.chat_turns.get(chat_turn_id)['context'] or {}
+                self.chat_turns.save_context(chat_turn_id, {**packet, 'reportedModel': details['reportedModel']})
             self.store.append_event('run.usage', {**details, **receipt}, task['id'] if task else None)
         def on_evidence(urls):
             ensure_active()

@@ -76,3 +76,6 @@
 .model-custom-choice { margin-top: 12px; font-size: 12px; }
 .model-custom-choice label { display: block; margin: 10px 0 6px; }
 .model-custom-choice input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--ws-panel); color: inherit; padding: 8px; border: 1px solid var(--ws-line); border-radius: 8px; }
+.message-model { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; color: var(--ws-muted); }
+.message-model summary { cursor: pointer; }
+.message-model[open] { flex-basis: 100%; }
