@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Button } from "../../components/controls";
+
 import { ApiError, type Api, type Item } from "../../api/client";
 import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
@@ -10,10 +10,20 @@ import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
 import { Commands } from "./Commands";
-import { ResearchReport } from "../workflows/ResearchReport";
+import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
 const markdownPlugins = [remarkGfm];
-const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
+function ArtifactLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const open = useContext(OpenReport);
+  if (open && href && /^[\w-][\w./%-]*\.(md|html)$/i.test(href) && !href.startsWith("memory/")) {
+    try {
+      const path = decodeURIComponent(href);
+      return <button type="button" className="report-card" onClick={() => open(path)}>{children}</button>;
+    } catch { return <>{children}</>; }
+  }
+  return <a href={href}>{children}</a>;
+}
+const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null, a: ArtifactLink };
 type MessagePage = { messages: Item[]; hasMore: boolean; nextBefore: string };
 const emptyMessagePage: MessagePage = { messages: [], hasMore: false, nextBefore: "" };
 
@@ -513,25 +523,25 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
         </div>
         <div className="composer-dock">
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
-            <ComposerAttachments api={api} sessionId={selected} disabled={disabled || !selected || readOnly} attachments={attachments} onEdit={() => requestDraft.write()} />
             {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
             <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || readOnly || unresolvedTarget} rows={2} maxLength={12000} placeholder={readOnly ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
-            <div className="composer-footer"><span>{model}<span className="composer-shortcut"> · Shift + Enter for a new line</span></span>
+            <div className="composer-footer">
+              <ComposerAttachments api={api} sessionId={selected} disabled={disabled || !selected || readOnly} attachments={attachments} onEdit={() => requestDraft.write()} />
               <Commands disabled={disabled} focus={() => composer.current?.focus()}
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
                 findMessage={() => messageSearch.current?.focus()} />
+              <span className="composer-model" title="Shift + Enter for a new line">{model}</span>
               <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
-              {(input || attachments.ids.length > 0) && <Button label="Discard draft" variant="secondary" isDisabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }} />}
-              {runningTurn && <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={() => cancelTurn(runningTurn)} />}
-              <Button label="Send message" variant="primary" isDisabled={disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send} />
+              {(input || attachments.ids.length > 0) && <button type="button" aria-label="Discard draft" title="Discard draft" className="composer-tool" disabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>}
+              {runningTurn && <button type="button" aria-label="Cancel reply" title="Cancel reply" className="composer-tool" disabled={disabled} onClick={() => cancelTurn(runningTurn)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button>}
+              <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
           </form>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>
             <p>Context preparation model calls: {Number(context.modelCalls)}. Character counts are not token counts.</p>
             {list(context, "sources").length ? <ul>{list(context, "sources").map((source, index) => <li key={`${txt(source.kind)}-${txt(source.id)}-${index}`}>{txt(source.title)} <span>({txt(source.kind)} / {txt(source.id)})</span></li>)}</ul> : <p>No saved sources included.</p>}
           </details>}
-          <div className="privacy-note">Review saved context in Memory. Your conversations stay in this workspace.</div>
         </div>
       </section>
     </div>

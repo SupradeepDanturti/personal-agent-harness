@@ -151,9 +151,9 @@ export function ComposerAttachments({ api, sessionId, disabled, attachments, onE
         event.target.value = "";
         if (file && !blocked) { onEdit(); void attachments.add(file); }
       }} />
-      <button type="button" disabled={blocked || attachments.ids.length >= 3} onClick={() => input.current?.click()}>Attach file</button>
-      <button type="button" ref={workspaceTrigger} aria-expanded={workspaceOpen} disabled={blocked || attachments.ids.length >= 3} onClick={() => setWorkspaceOpen((value) => !value)}>Attach workspace file</button>
-      <small>UTF-8 text, Markdown, CSV or JSON. Up to 3 files, 8 KiB total.</small>
+      <button className="composer-tool" title="Attach file" aria-label="Attach file" aria-describedby="attachment-help" type="button" disabled={blocked || attachments.ids.length >= 3} onClick={() => input.current?.click()}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 12 11 21a6 6 0 0 1-8-8L13 3a4 4 0 0 1 6 6L9 19a2 2 0 0 1-3-3l9-9"/></svg></button>
+      <button className="composer-tool" title="Attach workspace file" aria-label="Attach workspace file" aria-describedby="attachment-help" type="button" ref={workspaceTrigger} aria-expanded={workspaceOpen} disabled={blocked || attachments.ids.length >= 3} onClick={() => setWorkspaceOpen((value) => !value)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 13h6m-3-3v6"/></svg></button>
+      <small id="attachment-help" className="visually-hidden">UTF-8 text, Markdown, CSV or JSON. Up to 3 files, 8 KiB total.</small>
     </div>
     {attachments.busy && <p role="status">Preparing attachment...</p>}
     {attachments.error && <p role="alert">{attachments.error}</p>}

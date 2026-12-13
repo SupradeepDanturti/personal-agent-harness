@@ -22,3 +22,10 @@
   .report-panel[open] { position: fixed; inset: 0 0 0 auto; width: min(100%,640px); height: 100dvh; }
   .report-panel::backdrop { background: #0005; }
 }
+.artifact-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--ws-line); }
+.artifact-tools button { border: 1px solid var(--ws-line); background: var(--ws-panel); color: var(--ws-text); padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.artifact-tools .artifact-quote { background: var(--ws-accent); color: white; }
+.artifact-tools small { color: var(--ws-muted); }
+.artifact-tools [role=alert], .report-panel header strong { overflow-wrap: anywhere; }
+.report-panel .artifact-source, .report-panel .artifact-html { flex: 1; min-height: 0; width: 100%; border: none; background: white; }
+.report-panel .artifact-source { resize: none; padding: 20px; background: var(--ws-card); color: var(--ws-text); font: 14px/1.6 monospace; }
