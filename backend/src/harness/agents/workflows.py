@@ -13,10 +13,10 @@ def workflow_task_id(workflow_id: str, node_id: str) -> str:
 
 def validate_workflow(input: Any) -> dict[str, Any]:
     if not isinstance(input, dict):
-        raise ValueError("Workflow prompt must have 1-6000 characters")
+        raise ValueError("Workflow prompt must have 1-12000 characters")
     prompt = input.get("prompt")
-    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 6000:
-        raise ValueError("Workflow prompt must have 1-6000 characters")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12000:
+        raise ValueError("Workflow prompt must have 1-12000 characters")
     raw_nodes = input.get("nodes")
     if not isinstance(raw_nodes, list) or not 2 <= len(raw_nodes) <= 8:
         raise ValueError("Workflow needs 2-8 agent nodes")

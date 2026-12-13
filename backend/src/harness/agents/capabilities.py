@@ -15,3 +15,8 @@ class AgentCapabilities:
     web_search: bool = False
     on_evidence: Callable[[list[str]], Any] | None = None
     react_to_message: Callable[[str], Any] | None = None
+    research_stage: str | None = None
+
+    @property
+    def timeout(self):
+        return 300 if self.research_stage else 180
