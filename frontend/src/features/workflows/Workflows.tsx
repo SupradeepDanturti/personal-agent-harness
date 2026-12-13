@@ -4,6 +4,7 @@ import { type Api } from "../../api/client";
 import { txt, obj, list, time } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
+import { ReportDownload } from "./ResearchReport";
 import type { Navigate } from "../../app/navigation";
 import {
   Empty,
@@ -75,7 +76,7 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
             label="What should the team accomplish?"
             value={prompt}
             onChange={setPrompt}
-            maxLength={6000}
+            maxLength={12000}
           />
           {!templateAssignments.length ? <Area
             label="Specialist assignments — one per line (2–4)"
@@ -196,6 +197,7 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
                 {Boolean(item.result) && (
                   <details open>
                     <summary>Final answer</summary>
+                    {Boolean(item.reportPath) && <ReportDownload api={api} path={txt(item.reportPath)} />}
                     <pre>{txt(item.result)}</pre>
                   </details>
                 )}

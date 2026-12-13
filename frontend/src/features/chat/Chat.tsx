@@ -7,6 +7,7 @@ import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
 import { MessageReactions } from "./MessageReactions";
+import { ResearchReport } from "../workflows/ResearchReport";
 
 const markdownPlugins = [remarkGfm];
 const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
@@ -357,6 +358,7 @@ export function Chat({ api, model, sessionId, onSelect }: {
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
                       <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
                   </div>
+                  {Boolean(message.research) && <ResearchReport api={api} research={obj(message.research)} />}
                   {turn.status === "running" && <div className="message-turn-status">In progress</div>}
                   {turn?.status === "queued" && <div className="message-turn-status">
                     <span>Queued</span>
