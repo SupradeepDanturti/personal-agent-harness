@@ -63,7 +63,7 @@ class SessionStoreTests(unittest.TestCase):
     def test_archive_restore_validation_and_no_silent_message_relocation(self):
         session=self.chats.create({})
         self.store.add_message('user','First title\twith spaces',session_id=session['id'])
-        self.assertEqual(self.chats.get(session['id'])['title'],'First title with spaces')
+        self.assertEqual(self.chats.get(session['id'])['title'],'New conversation')
         self.chats.update(session['id'],{'title':'Renamed','archived':True})
         self.assertNotIn(session['id'],[s['id'] for s in self.chats.list()])
         self.assertEqual(self.chats.list(True)[0]['id'],session['id'])
@@ -183,7 +183,7 @@ class SessionRuntimeTests(OfflineAsyncCase):
         self.assertEqual(self.runtime.store.get_workflow(workflow['id'])['nodes'][0]['role'],'Evidence researcher')
 
     async def test_template_catalog_is_read_only_bounded_and_forget_removes_private_instructions(self):
-        phrase='Private "Montréal" claim'
+        phrase='Private "MontrÃ©al" claim'
         template=self.runtime.templates.save({'name':'Sourced team','specialists':[
             {'role':'Researcher','prompt':phrase}, {'role':'Reviewer','prompt':'Verify sources'}]})
         catalogue=await self.runtime.operate('workflow_templates',{},read_only=True)

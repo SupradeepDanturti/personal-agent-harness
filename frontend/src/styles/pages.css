@@ -135,3 +135,5 @@
   .workspace-page-content .file-entry { min-height: 110px; }
   .workspace-page-content .section-description { font-size: 12px; }
 }
+
+.library-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1rem; }

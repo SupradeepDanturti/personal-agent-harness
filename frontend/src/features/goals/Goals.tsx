@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { type Navigate } from "../../app/navigation";
+import { GoalActions } from "./GoalActions";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
 import { type Api } from "../../api/client";
@@ -14,7 +17,8 @@ import {
   Refresh,
 } from "../../components/ui";
 
-export function Goals({ api }: { api: Api }) {
+export function Goals({ api, navigate }: { api: Api; navigate: Navigate }) {
+  const [completed, setCompleted] = useState(false);
   const resource = useResource(api, "/goals");
   const action = useAction(resource.reload);
   const titleDraft = useDraft("goals:title");
@@ -24,7 +28,7 @@ export function Goals({ api }: { api: Api }) {
   const description = descriptionDraft.value ?? "";
   const steps = stepsDraft.value ?? "";
   const discard = () => { titleDraft.write(); descriptionDraft.write(); stepsDraft.write(); };
-  const items = list(resource.data, "goals");
+  const items = list(resource.data, "goals").filter(item => completed ? item.status === "completed" : item.status !== "completed");
   const save = () =>
     void action.run(async () => {
       await api("/goals", {
@@ -45,8 +49,9 @@ export function Goals({ api }: { api: Api }) {
         notice={action.notice || titleDraft.warning}
       />
 
+      <Button label={completed ? "Show tracking goals" : "Show completed goals"} onClick={() => setCompleted(!completed)} />
       <section className="record-list" aria-label="Your goals">
-        {items.length > 0 && <h2 className="workspace-list-heading">Tracking <span>{items.length}</span></h2>}
+        {items.length > 0 && <h2 className="workspace-list-heading">{completed ? "Completed goals" : "Tracking"} <span>{items.length}</span></h2>}
         {!items.length && !resource.loading && (
           <Empty title="A clear direction starts here.">
             Create a goal, then ask your assistant to advance it.
@@ -60,6 +65,7 @@ export function Goals({ api }: { api: Api }) {
                 <Status value={item.status} />
               </div>
               <p>{txt(item.description)}</p>
+              <GoalActions item={item} api={api} reload={resource.reload} navigate={navigate} />
               {Array.isArray(item.steps) && (
                 <ol className="goal-steps">
                   {item.steps.map((step, index) => (
@@ -96,7 +102,7 @@ export function Goals({ api }: { api: Api }) {
                     void action.run(() =>
                       api(
                         `/goals/${encodeURIComponent(txt(item.id))}`,
-                        { status: "completed" },
+                        { status: "completed", expectedRevision: item.revision },
                         "PATCH",
                       ),
                     )

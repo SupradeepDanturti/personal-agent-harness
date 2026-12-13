@@ -1,5 +1,6 @@
 """Resumable owner conversations without rewriting historical message records."""
 import time
+import re
 from uuid import uuid4
 
 DEFAULT_SESSION_ID = 'legacy'
@@ -34,11 +35,13 @@ class ChatSessions:
             raise ValueError('Invalid conversation ID')
         row = self.store.db.execute('SELECT * FROM chat_sessions WHERE id=?', (identifier,)).fetchone()
         if not row: raise ValueError('Conversation not found')
+        details=self.title_details(identifier)
+        row = self.store.db.execute('SELECT * FROM chat_sessions WHERE id=?', (identifier,)).fetchone()
         count = self.store.db.execute('''SELECT count(*) FROM messages m
             LEFT JOIN chat_message_sessions s ON s.message_id=m.id
             WHERE coalesce(s.session_id,?)=?''', (DEFAULT_SESSION_ID, identifier)).fetchone()[0] if include_count else 0
         return dict(id=row['id'], title=row['title'], archived=bool(row['archived']),
-                    createdAt=row['created_at'], updatedAt=row['updated_at'], messageCount=count)
+                    createdAt=row['created_at'], updatedAt=row['updated_at'], messageCount=count, **details)
 
     def active(self, identifier):
         session = self.get(identifier, include_count=False)
@@ -53,8 +56,7 @@ class ChatSessions:
                 GROUP BY coalesce(s.session_id,?)) x ON x.session_id=c.id
             WHERE c.archived=? ORDER BY last_activity DESC,c.rowid DESC""",
             (DEFAULT_SESSION_ID,DEFAULT_SESSION_ID,int(archived))).fetchall()
-        return [dict(id=r['id'],title=r['title'],archived=bool(r['archived']),createdAt=r['created_at'],
-                     updatedAt=r['last_activity'],messageCount=r['message_count']) for r in rows]
+        return [{**self.get(r['id'],include_count=False),'updatedAt':r['last_activity'],'messageCount':r['message_count']} for r in rows]
 
     def create(self, body):
         if not isinstance(body, dict) or set(body)-{'title'}: raise ValueError('Invalid conversation settings')
@@ -63,6 +65,7 @@ class ChatSessions:
             raise ValueError('Conversation limit reached (1000); existing conversations remain available')
         identifier = str(uuid4()); now = int(time.time()*1000)
         self.store.db.execute('INSERT INTO chat_sessions VALUES (?,?,0,?,?)', (identifier,title,now,now))
+        self.store.db.execute('INSERT INTO chat_title_details VALUES (?,?,1,NULL)',(identifier,'owner' if 'title' in body else 'default'))
         return self.get(identifier)
 
     def update(self, identifier, body):
@@ -74,7 +77,35 @@ class ChatSessions:
         if type(archived) is not bool: raise ValueError('Archived must be a boolean')
         self.store.db.execute('UPDATE chat_sessions SET title=?,archived=?,updated_at=? WHERE id=?',
                              (title,int(archived),int(time.time()*1000),identifier))
+        if 'title' in body:
+            self.store.db.execute("INSERT INTO chat_title_details VALUES (?,'owner',1,NULL) ON CONFLICT(session_id) DO UPDATE SET origin='owner',revision=revision+1,source_message_id=NULL",(identifier,))
         return self.get(identifier)
+
+    def title_details(self,identifier):
+        row=self.store.db.execute('SELECT * FROM chat_title_details WHERE session_id=?',(identifier,)).fetchone()
+        if row and row['origin']=='generated':
+            source=row['source_message_id']
+            if not self.store.db.execute('SELECT 1 FROM messages WHERE id=?',(source,)).fetchone() or self.store.db.execute('SELECT 1 FROM retired_document_sources WHERE reference=?',('message:'+source,)).fetchone():
+                self.store.db.execute("UPDATE chat_sessions SET title='New conversation' WHERE id=?",(identifier,))
+                self.store.db.execute("UPDATE chat_title_details SET origin='default',revision=revision+1,source_message_id=NULL WHERE session_id=?",(identifier,))
+                row=self.store.db.execute('SELECT * FROM chat_title_details WHERE session_id=?',(identifier,)).fetchone()
+        return dict(titleOrigin=row['origin'] if row else 'owner',titleRevision=row['revision'] if row else 1)
+
+    def generate_title(self,identifier,title,expected_revision,source_message_id):
+        title=_title(title)
+        def work():
+            session=self.get(identifier)
+            if identifier==DEFAULT_SESSION_ID or session['archived']: raise ValueError('Only active side conversations can receive generated titles')
+            if session['titleOrigin']=='owner' or expected_revision!=session['titleRevision']: raise ValueError('Conversation title changed or belongs to the owner')
+            if len(title)>60 or re.search(r'@|https?://|\d{4}|\b(?:password|secret|token|diagnosis)\b',title,re.I): raise ValueError('Choose a short, general topic title without private details')
+            source=self.store.db.execute('SELECT m.content FROM messages m JOIN chat_message_sessions s ON s.message_id=m.id WHERE m.id=? AND s.session_id=?',(source_message_id,identifier)).fetchone()
+            if not source: raise ValueError('Title source not found in this conversation')
+            words=title.casefold().split()
+            if len(words)>=4 and any(' '.join(words[i:i+4]) in ' '.join(source[0].casefold().split()) for i in range(len(words)-3)): raise ValueError('Paraphrase the topic instead of copying private message text')
+            self.store.db.execute('UPDATE chat_sessions SET title=?,updated_at=? WHERE id=?',(title,int(time.time()*1000),identifier))
+            self.store.db.execute("INSERT INTO chat_title_details VALUES (?,'generated',?,?) ON CONFLICT(session_id) DO UPDATE SET origin='generated',revision=excluded.revision,source_message_id=excluded.source_message_id",(identifier,expected_revision+1,source_message_id))
+            return self.get(identifier)
+        return self.store._tx(work)
 
     def messages(self, identifier, before=None, limit=50):
         session = self.get(identifier); parameters = [DEFAULT_SESSION_ID,identifier]

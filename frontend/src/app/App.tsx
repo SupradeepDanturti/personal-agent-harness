@@ -11,6 +11,7 @@ import { readDestination, workspaceUrl, type Navigate } from "./navigation";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { Chat } from "../features/chat/Chat";
 import { Memory } from "../features/memory/Memory";
+import { Library } from "../features/library/Library";
 import { Goals } from "../features/goals/Goals";
 import { Schedules } from "../features/schedules/Schedules";
 import { Workflows } from "../features/workflows/Workflows";
@@ -114,7 +115,7 @@ export function App() {
             {connectionError&&<div className="error" role="alert">{connectionError}</div>}
             <TextInput label="Workspace access token" type="password" value={draft} isDisabled={connecting} onChange={setDraft} placeholder="Enter your private access token"/>
             <Button label="Connect workspace" variant="primary" isDisabled={connecting||!draft.trim()} onClick={connect}/>
-            {connecting&&<span role="status">Connecting…</span>}
+            {connecting&&<span role="status">ConnectingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</span>}
           </form>
           <small>Your token stays in this tab's session. Disconnect to remove it.</small>
         </div>
@@ -124,7 +125,8 @@ export function App() {
       {destination.error&&<div role="alert" className="error">{destination.error}</div>}
       {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"} sessionId={id} onSelect={sessionId=>setView("Chat",sessionId)}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
-        {view==="Goals"&&<Goals api={api}/>}
+        {view==="Goals"&&<Goals api={api} navigate={setView}/>}
+        {view==="Library"&&<Library api={api} navigate={setView} selectedId={id}/>}
         {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}
         {view==="History"&&<HistoryExplorer api={api} sourceId={id} sourceKind={kind} navigate={setView}/>}
         {view==="People"&&<People api={api}/>}
@@ -136,7 +138,7 @@ export function App() {
         {view==="Browser"&&<Browser api={api} token={token} navigate={setView}/>}
         {view==="Approvals"&&<Approvals key={JSON.stringify([kind, id])} api={api} recordId={id} recordKind={kind} navigate={setView}/>}
         {view==="Inbox"&&<Inbox api={api} navigate={setView} receiptId={id}/>}
-        {view==="Files"&&<Files api={api}/>}
+        {view==="Files"&&<Files api={api} selectedPath={id}/>}
         {view==="Connections"&&<Connections api={api} runtime={runtime} navigate={setView}/>}
         {view==="Activity"&&<Activity api={api} navigate={setView} eventId={id}/>}
       </div>
