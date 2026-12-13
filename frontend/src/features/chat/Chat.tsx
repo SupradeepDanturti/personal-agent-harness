@@ -9,6 +9,7 @@ import { useDraft } from "../../lib/drafts";
 import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
+import { ChatApprovals } from "../approvals/ChatApprovals";
 import { Commands } from "./Commands";
 import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
@@ -83,6 +84,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const draft = useDraft(`chat:${selected}`);
   const replyDraft = useDraft(`chat-reply:${selected}`);
   const [replyTarget, setReplyTarget] = useState<Item | null>(null);
+  const [finding, setFinding] = useState(false);
   const [messageQuery, setMessageQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Item[] | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
@@ -180,6 +182,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
     scrollToEnd.current = true;
     loadedCount.current = 50;
     setSearchBusy(false);
+    setFinding(false);
     setMessageQuery("");
     setSearchResults(null);
     searchVersion.current++;
@@ -461,7 +464,9 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
           <button type="submit" disabled={disabled || !title.trim()}>Save title</button>
           <button type="button" disabled={disabled} onClick={() => setRenaming(false)}>Cancel</button>
         </form>}
-        {current && <form className="chat-message-search" onSubmit={(event) => {
+        {current && finding && <form className="chat-message-search" onKeyDown={event => {
+          if (event.key === "Escape") { setFinding(false); composer.current?.focus(); }
+        }} onSubmit={(event) => {
           event.preventDefault();
           if (!messageQuery.trim() || searchBusy) return;
           const version = ++searchVersion.current;
@@ -470,8 +475,8 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
             .then((data) => { if (version === searchVersion.current) setSearchResults(list(data, "results")); })
             .catch((cause: unknown) => { if (version === searchVersion.current) setError(cause instanceof Error ? cause.message : String(cause)); })
             .finally(() => { if (version === searchVersion.current) setSearchBusy(false); });
-        }}><label>Search in this chat<input ref={messageSearch} aria-label="Search in this chat" value={messageQuery} maxLength={1000} onChange={(event) => setMessageQuery(event.target.value)} /></label><button disabled={searchBusy || !messageQuery.trim()}>Find messages</button></form>}
-        {searchResults && <div className="chat-search-results" aria-label="Message search results"><p>{searchResults.length} matching messages</p>{searchResults.map((result) => <button type="button" key={txt(result.id)} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(result.id))}>{txt(result.role)}: {txt(result.excerpt)}</button>)}</div>}
+        }}><label><input autoFocus placeholder="Search messages" ref={messageSearch} aria-label="Search in this chat" value={messageQuery} maxLength={1000} onChange={(event) => setMessageQuery(event.target.value)} /></label><button disabled={searchBusy || !messageQuery.trim()}>Search</button><button type="button" onClick={() => { setFinding(false); composer.current?.focus(); }}>Close search</button></form>}
+        {finding && searchResults && <div className="chat-search-results" aria-label="Message search results"><p>{searchResults.length} matching messages</p>{searchResults.map((result) => <button type="button" key={txt(result.id)} onClick={() => { setFinding(false); onSelect(selected === "legacy" ? undefined : selected, false, txt(result.id)); }}>{txt(result.role)}: {txt(result.excerpt)}</button>)}</div>}
         {messageId && <button type="button" onClick={() => onSelect(selected === "legacy" ? undefined : selected)}>Return to latest messages</button>}
         <div className="conversation" ref={conversation} onScroll={() => { const element = conversation.current; if (element) scrollToEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }} role="log" aria-label="Conversation" aria-live="polite">
           <div className="conversation-inner">
@@ -522,6 +527,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
           </div>
         </div>
         <div className="composer-dock">
+          <ChatApprovals api={api} />
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
             {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
@@ -530,7 +536,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               <ComposerAttachments api={api} sessionId={selected} disabled={disabled || !selected || readOnly} attachments={attachments} onEdit={() => requestDraft.write()} />
               <Commands disabled={disabled} focus={() => composer.current?.focus()}
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
-                findMessage={() => messageSearch.current?.focus()} />
+                findMessage={() => { setFinding(true); messageSearch.current?.focus(); }} />
               <span className="composer-model" title="Shift + Enter for a new line">{model}</span>
               <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
               {(input || attachments.ids.length > 0) && <button type="button" aria-label="Discard draft" title="Discard draft" className="composer-tool" disabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>}

@@ -18,7 +18,7 @@ function wasNotSent(item: Item) {
   return item.status === "failed" && obj(item.result).delivery === "not_dispatched";
 }
 
-function ReconcileAction({
+export function ReconcileAction({
   item,
   api,
   reload,

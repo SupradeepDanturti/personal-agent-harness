@@ -10,6 +10,7 @@ import time
 import tempfile
 import unittest
 
+import httpx
 from playwright.sync_api import expect, sync_playwright
 
 from harness.core.config import Config
@@ -18,6 +19,61 @@ from tests.ui_acceptance import ROOT, TOKEN, serve
 
 
 class WorkspaceUIAcceptance(unittest.TestCase):
+    def test_approvals_arrive_in_chat_and_keep_drafts(self):
+        with tempfile.TemporaryDirectory(prefix="chat-approval-") as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / ".assistant", port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key="synthetic-model-no-network",
+                            frontend_dir=ROOT / "frontend/dist")
+            with serve(config) as origin, sync_playwright() as playwright, httpx.Client(
+                    base_url=origin + '/api/', headers={'Authorization': 'Bearer '+TOKEN}, trust_env=False) as api:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                    page.set_default_timeout(12000)
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace').click()
+                    composer = page.get_by_label('Message your assistant')
+                    composer.fill('Unsent follow-up')
+                    def propose(name):
+                        response = api.post('actions', json=dict(kind='skill.save', summary='Save '+name,
+                                            payload=dict(name=name, content='# '+name)))
+                        response.raise_for_status()
+                        return response.json()
+                    first = propose('example')
+                    second = propose('other')
+                    card = page.get_by_role('region', name='Workspace approval')
+                    expect(card).to_contain_text('Save example', timeout=12000)
+                    expect(composer).to_be_focused()
+                    expect(card).to_contain_text('# example')
+                    card.get_by_role('button', name='Later').click()
+                    expect(card).to_have_count(0)
+                    self.assertEqual(api.get('approvals/'+first['id']).json()['status'], 'pending')
+                    page.set_viewport_size({'width': 320, 'height': 820})
+                    page.get_by_role('button', name='Review requests (2)').click()
+                    self.assertLessEqual(card.bounding_box()['x']+card.bounding_box()['width'], 320)
+                    approve = card.get_by_role('button', name='Approve this exact action')
+                    bounds = approve.bounding_box()
+                    self.assertLessEqual(bounds['y'] + bounds['height'], card.bounding_box()['y'] + card.bounding_box()['height'])
+                    approve.click()
+                    expect(card.get_by_role('status')).to_have_text('Action completed')
+                    self.assertEqual(api.get('approvals/'+first['id']).json()['status'], 'completed')
+                    self.assertEqual(api.get('approvals/'+second['id']).json()['status'], 'pending')
+                    card.get_by_role('button', name='Next request (1)').click()
+                    expect(card).to_contain_text('Save other')
+                    card.get_by_role('button', name='Reject').click()
+                    expect(card.get_by_role('status')).to_have_text('Action rejected')
+                    card.get_by_role('button', name='Done').click()
+                    expect(composer).to_have_value('Unsent follow-up')
+                    stale = propose('stale')
+                    expect(card).to_contain_text('Save stale', timeout=12000)
+                    api.post('approvals/'+stale['id']+'/decision', json=dict(decision='rejected', expectedDigest=stale['digest'])).raise_for_status()
+                    expect(card).to_have_count(0, timeout=12000)
+                    self.assertEqual(page.url, origin+'/')
+                finally:
+                    browser.close()
+
     def test_settings_theme_connectors_permissions_and_mobile(self):
         self.assertTrue((ROOT / "frontend/dist/index.html").is_file(), "Build frontend/dist first")
         with tempfile.TemporaryDirectory(prefix="harness-workspace-ui-") as folder:
