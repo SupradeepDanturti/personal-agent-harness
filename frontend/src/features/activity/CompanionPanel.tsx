@@ -69,7 +69,7 @@ export function CompanionPanel({ api, runtime, onNavigate, onClose }: {
   const [tab, setTab] = useState<CompanionTab>("Activity");
   const schedules = useResource(api, "/schedules", true);
   const events = useResource(api, "/events", true);
-  const approvals = useResource(api, "/approvals", true);
+  const approvals = useResource(api, "/approvals?blocking=true&limit=100", true);
   const activeSchedules = list(schedules.data, "schedules")
     .filter((item) => item.status === "active")
     .sort((a, b) => {
@@ -82,7 +82,7 @@ export function CompanionPanel({ api, runtime, onNavigate, onClose }: {
     .filter((item) => new Date(timestamp(item.createdAt ?? item.created_at)).toDateString() === today.toDateString())
     .sort((a, b) => timestamp(b.createdAt ?? b.created_at) - timestamp(a.createdAt ?? a.created_at));
   const pendingApprovals = list(approvals.data, "approvals")
-    .filter((item) => ["pending", "pending_approval"].includes(txt(item.status)));
+    .filter(item => item.status === "uncertain" || (item.status === "pending" && Number(item.expiresAt) > Date.now()));
 
   return (
     <aside className="companion-panel" aria-label="Your assistant">
@@ -133,7 +133,7 @@ export function CompanionPanel({ api, runtime, onNavigate, onClose }: {
           {approvals.loading ? <p className="companion-empty" role="status">Loading approvals…</p> : approvals.error ? <p className="companion-error" role="alert">{approvals.error}</p> : pendingApprovals.length === 0 ? <p className="companion-empty">Nothing waiting on you. Proposed actions will appear here.</p> : <div className="companion-list">
             {pendingApprovals.slice(0, 5).map((item, index) => <div className="companion-row" key={txt(item.id) || index}>
               <span className="companion-row-icon"><Icon name="shield" size={17} /></span>
-              <div className="companion-row-copy"><p>{txt(item.summary) || txt(item.kind) || "Proposed action"}</p><button type="button" className="companion-review" onClick={() => onNavigate("Approvals")}>Review action</button></div>
+              <div className="companion-row-copy"><p>{txt(item.summary) || txt(item.kind) || "Proposed action"}</p><button type="button" className="companion-review" onClick={() => { window.dispatchEvent(new CustomEvent("review-approval", { detail: txt(item.id) })); if (matchMedia("(max-width: 1179px)").matches) onClose(); }}>Review action</button></div>
             </div>)}
           </div>}
           <button className="companion-view-all" type="button" onClick={() => onNavigate("Approvals")}>View all approvals <Icon name="arrow-right" size={14} /></button>
