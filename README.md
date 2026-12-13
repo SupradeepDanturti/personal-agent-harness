@@ -10,13 +10,15 @@ History, People, Repairs and Evidence screens plus configurable Slack, Mastodon,
 Shopify product reads and Home Assistant state reads. Authorize each
 provider separately; sends/posts require the existing approval flow.
 
-A local-first personal assistant using **OpenAI Agents SDK for Python + GPT-6 Luna only**,
+A local-first personal assistant using **OpenAI Agents SDK for Python with GPT-6 Luna by default**,
 an **Astryx React UI**, persistent SQLite and a dedicated Chromium profile.
 All active agent code is Python under `backend/src/harness`: the runner, tools,
 workflow coordination, memory, dreams, scheduling, approvals, browser and
 connectors. FastAPI serves the API and built React UI. Node is used for frontend
 builds and thin command/test clients. The retired backend is in
 `legacy/typescript` for reference; it is not part of the running app.
+Use the chat model picker to switch models for new messages. Choose **Connect models** to set up [LiteLLM, OpenCode Console or ChatGPT](docs/model-gateway.md). Selection is per chat in this browser tab and survives reload until disconnect. Queued turns keep their original choice. Switching providers shares the context for future requests with the chosen provider, including relevant history, attached content and tool results.
+
 No VM is provisioned. Cloudflare deployment is deferred.
 
 Use **History** to find retained conversations, saved memories, specialist task
@@ -156,7 +158,7 @@ vault and the assistant browser profile are preserved.
 
 | Area | Current behavior |
 | --- | --- |
-| Agent loop | GPT-6 Luna, bounded turns/time, actual tool results, optional hosted web search, usage reservations |
+| Agent loop | GPT-6 Luna or a configured LiteLLM chat model, bounded turns/time, actual tool results, optional hosted web search, usage reservations |
 | State | Disk SQLite messages, goals/steps, tasks, schedules, approvals, inbox and audit |
 | Memory | Provenance, corrections, saved-memory ranking; full retained-history index with Luna query expansion/ranking; sourced people/group graph and repair threads |
 | Readable memory | Managed `memory/MEMORY.md`, recent daily notes and person notes in the workspace; SQLite remains authoritative |
@@ -273,8 +275,7 @@ side-chat messaging, larger relationship graphs, vector embedding retrieval,
 fully deferred tool schemas and background push delivery remain later work.
 Full retained-history FTS with Luna semantic expansion/ranking and a sourced
 personal people graph are now implemented; see the expansion guide.
-Image/video/audio providers also need a model-policy decision because the
-current configuration permits GPT-6 Luna language-model calls exclusively.
+The model picker currently supports text chat and function tools. Image, video and audio generation need separate integrations.
 
 ## Key API routes
 

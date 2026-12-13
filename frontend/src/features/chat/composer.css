@@ -46,3 +46,12 @@
 @container (max-width: 390px) {
   .composer-model-picker { order: -2; flex-basis: 100%; max-width: none; margin: 0 0 4px; }
 }
+
+.model-setup { width: min(420px, 92vw); padding: 22px; border-radius: 18px; border: 1px solid var(--ws-line); color: var(--ws-text); background: var(--ws-card); }
+.model-setup::backdrop { background: #0006; }
+.model-setup h3, .model-setup h4 { margin: 0 0 8px; }
+.model-setup p { margin: 0 0 16px; font-size: 14px; line-height: 1.5; }
+.model-setup a { color: inherit; text-decoration: underline; }
+.model-setup form { display: flex; gap: 8px; justify-content: flex-end; }
+.model-setup button { font: inherit; border: 1px solid var(--ws-line); background: var(--ws-panel); color: inherit; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+.model-setup button:last-child { background: var(--ws-accent); color: white; }

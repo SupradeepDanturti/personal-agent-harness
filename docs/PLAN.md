@@ -1,6 +1,6 @@
 # Personal assistant: ordered implementation plan
 
-Build a local-first assistant with GPT-6 Luna only, Astryx UI, persistent state,
+Build a local-first assistant with GPT-6 Luna and optional LiteLLM chat models, Astryx UI, persistent state,
 its own Chromium browser, controlled actions and background work. All active
 agent behavior runs in Python and the UI uses React/Astryx. Local Docker is the
 supported container baseline. Hosted Python and Cloudflare deployment remain
@@ -64,7 +64,7 @@ deployment each have separate verification boundaries.
 flowchart TD
   UI["Astryx UI"] --> API["Authenticated local API"]
   API --> DB["SQLite state and queue"]
-  DB --> RUN["Bounded GPT-6 Luna runner"]
+  DB --> RUN["Bounded Agents SDK runner"]
   RUN --> READ["Browser and connector reads"]
   RUN --> PROPOSE["Action proposals"]
   PROPOSE --> DB

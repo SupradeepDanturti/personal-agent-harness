@@ -4,6 +4,12 @@ The harness can use one isolated LiteLLM Proxy for OpenCode Console, ChatGPT sub
 
 The overlay sets the app's `LITELLM_BASE_URL=http://model-gateway:4000/v1` and `LITELLM_API_KEY` to a generated gateway key. The proxy exposes OpenAI-compatible `GET /v1/models` and `POST /v1/chat/completions`, including streaming and tool calls. Its model list contains configured aliases such as `opencode-<model-id>` and `chatgpt-<model-id>`. The host endpoint is `http://127.0.0.1:4000/v1`.
 
+## Choose a model
+
+Open the model picker in the composer. Choose **Connect models** and then **Refresh models** after setup. Changing models affects future messages in this chat tab. The selected provider receives the message and its context, which can include previous messages from other models, remembered information, attachments and tool results. Use a new chat when appropriate and review what you share. Keys stay on the server.
+
+Gateway chat supports ordinary replies, reaction-only replies and function tools. Native GPT-6 Luna handles hosted research, specialist workflows, semantic history searches and model schedules. Select it explicitly for those features. An unavailable gateway choice blocks sending until you choose an available model or reconnect. Saved Markdown reports can still be converted to HTML locally.
+
 ## Configure providers
 
 Run from the repository root. In WSL or Linux use `python3` in place of `python`. Setup prompts for credentials without echoing them and writes only ignored `.model-gateway.env` and `.model-gateway/config.json`. It never imports credentials from OpenCode, Codex, browsers, or your home directory. Keep the generated environment file private; on Windows restrict its ACL to your account. `--replace` explicitly replaces an existing setup and rotates the gateway key.
