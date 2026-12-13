@@ -473,12 +473,14 @@ class Runtime:
         if operation == 'goals':
             if action == 'create':
                 if set(args)-{'action','title','description','steps','parentId'}: raise ValueError('Invalid goal create fields')
-                return self.store.create_goal(dict(title=args.get('title'), description=args.get('description',''),parentId=args.get('parentId'),steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'))]),origin)
+                steps=args.get('steps')
+                if steps is None or isinstance(steps,list): steps=[{**s, 'status': 'pending'} for s in self.steps(steps)]
+                return self.store.create_goal(dict(title=args.get('title'), description=args.get('description',''),parentId=args.get('parentId'),steps=steps),origin)
             if action == 'update':
                 if set(args)-{'action','id','title','description','status','steps','parentId','expectedRevision'}: raise ValueError('Invalid goal update fields')
                 if args.get('status') == 'completed' or any(s.get('status') == 'completed' for s in self.steps(args.get('steps'))): raise ValueError('Goal completion requires supporting evidence')
                 patch={k:v for k,v in args.items() if k not in ('action','id')}
-                if 'steps' in patch: patch['steps']=self.steps(patch['steps'])
+                if isinstance(patch.get('steps'),list): patch['steps']=self.steps(patch['steps'])
                 return self.store.update_goal(text(args.get('id')),patch)
             if action!='list': raise ValueError('Unknown goal action')
             return {'goals': self.store.list_goals()}

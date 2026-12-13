@@ -7,11 +7,12 @@ from harness.agents.workflows import validate_workflow, workflow_task_id
 from harness.knowledge.index import initialize_knowledge, forget_knowledge, invalidate_knowledge
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
-from harness.knowledge.projects import initialize_projects, invalidate_projects, GoalDetails, label, description
+from harness.knowledge.projects import initialize_projects, invalidate_projects, GoalDetails
 from harness.persistence.discovery import initialize_discovery, forget_discovery
 from harness.persistence.chat_attachments import initialize_chat_attachments, ChatAttachments
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
+from harness.persistence.goal_models import Goal, GoalPatch, validate_goal
 
 def _now(): return int(time.time()*1000)
 def _id(): return str(uuid.uuid4())
@@ -596,37 +597,28 @@ class LocalStore:
 
     def create_goal(self,input,origin=None):
         def work():
-            title=label(input.get('title')); steps=input.get('steps',[]); self._validate_steps(steps)
-            detail=description(input.get('description',''))
+            now=_now()
+            goal=validate_goal(Goal,dict(id=_id(),title=input.get('title'),description=input.get('description',''),status='active',steps=input.get('steps',[]),createdAt=now,updatedAt=now)).model_dump()
             if origin and (origin.get('sourceMessageId') or origin.get('sourceTaskId')):
-                prior=self.db.execute('SELECT g.* FROM goals g JOIN goal_details d ON d.goal_id=g.id WHERE g.title=? AND d.source_message_id IS ? AND d.source_task_id IS ? AND d.parent_id IS ?',(title,origin.get('sourceMessageId'),origin.get('sourceTaskId'),input.get('parentId'))).fetchone()
+                prior=self.db.execute('SELECT g.* FROM goals g JOIN goal_details d ON d.goal_id=g.id WHERE g.title=? AND d.source_message_id IS ? AND d.source_task_id IS ? AND d.parent_id IS ?',(goal['title'],origin.get('sourceMessageId'),origin.get('sourceTaskId'),input.get('parentId'))).fetchone()
                 if prior: return self._goal(prior)
-            now=_now(); id=_id()
-            GoalDetails(self).save(id,input,origin or {'creator':'owner'})
-            self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(id,title,detail,'active',canonical_json(steps),now,now))
-            return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+            GoalDetails(self).save(goal['id'],input,origin or {'creator':'owner'})
+            self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(goal['id'],goal['title'],goal['description'],goal['status'],canonical_json(goal['steps']),now,now))
+            return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(goal['id'],)).fetchone())
         return self._tx(work)
     def _goal(self,r): return dict(id=r['id'],title=r['title'],description=r['description'],status=r['status'],steps=json.loads(r['steps']),createdAt=r['created_at'],updatedAt=r['updated_at'],**GoalDetails(self).read(r['id']))
     def list_goals(self): return [self._goal(r) for r in self._rows('SELECT * FROM goals ORDER BY updated_at DESC')]
     def update_goal(self,id,patch):
         def work():
-            if not isinstance(patch,dict) or not patch or set(patch)-{'title','description','status','steps','parentId','expectedRevision'} or not set(patch)-{'expectedRevision'}: raise ValueError('Invalid or empty goal update')
+            changes=validate_goal(GoalPatch,patch).model_dump(exclude_unset=True)
             r=self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone()
             if not r: raise ValueError('Goal not found')
-            n={**self._goal(r),**patch}; n['title']=label(n['title']); description(n['description']); self._validate_steps(n['steps'])
-            if n['status'] not in ('active','paused','completed','cancelled'): raise ValueError('Invalid goal status')
-            GoalDetails(self).save(id,patch)
+            current=self._goal(r)
+            n=validate_goal(Goal,{k:changes.get(k,current[k]) for k in Goal.model_fields}).model_dump()
+            GoalDetails(self).save(id,changes)
             self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id))
             return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
         return self._tx(work)
-    def _validate_steps(self,steps):
-        if not isinstance(steps,list) or len(steps)>100: raise ValueError('Invalid goal steps')
-        ids=set()
-        for step in steps:
-            if not isinstance(step,dict): raise ValueError('Invalid goal step')
-            sid=_req(step.get('id'),'Step ID',200); _req(step.get('title'),'Step title',1000)
-            if sid in ids or step.get('status') not in ('pending','running','completed','blocked'): raise ValueError('Invalid goal step')
-            ids.add(sid)
     def reserve_usage(self,run_id,limit,reserve_tokens):
         if type(limit) is not int or limit<0 or type(reserve_tokens) is not int or reserve_tokens<1: raise ValueError('Invalid token budget')
         def work():
