@@ -55,6 +55,9 @@ jobs:
       - name: Exercise agent-created projects and scoped discussions
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_projects_acceptance
+      - name: Exercise expanded reactions and keyboard focus
+        working-directory: .
+        run: uv run --locked --directory backend python -u -m tests.ui_reactions_acceptance
       - name: Exercise authentication and workspace settings
         working-directory: .
         run: |
