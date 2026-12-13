@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 modules = {
     'server': ('API boundary', 'FastAPI serves the React build, checks loopback hosts and enforces request limits.'),
     'runtime': ('Coordinator', 'Chat, queue dispatch, tool operations, recovery, approval execution and inbox delivery.'),
-    'agent': ('Model runner', 'OpenAI Agents SDK for Python; GPT-6 Luna only, bounded turns and usage callbacks.'),
+    'agent': ('Model runner', 'OpenAI Agents SDK for Python with native GPT-6 Luna, optional LiteLLM chat models, bounded turns and usage callbacks.'),
     'store': ('Durable state', 'SQLite transactions, claims, revisions, workflow checkpoints, usage and audit.'),
     'workflows': ('Agent teams', 'Validated dependency graphs, parallel specialists, verifier and synthesis.'),
     'browser': ('Dedicated browser', 'Python Playwright, persistent assistant profile, public URL checks and manual takeover.'),

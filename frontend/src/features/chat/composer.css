@@ -36,3 +36,22 @@
   .workspace-shell .composer-footer .composer-tool { width: clamp(26px, 12cqw, 36px); height: clamp(26px, 12cqw, 36px); min-height: 0; }
   .workspace-shell .composer-footer .composer-attachment-actions, .workspace-shell .composer .composer-footer { gap: 1px; }
 }
+
+.composer-model-picker { min-width: 0; flex: 1 1 130px; max-width: 280px; margin-right: auto; }
+.composer-model-picker select { width: 100%; min-width: 0; min-height: 36px; padding: 6px 22px 6px 8px; color: var(--ws-text); background: var(--ws-card); border: 1px solid var(--ws-line); border-radius: 10px; font: 12px system-ui; text-overflow: ellipsis; }
+.composer-model-picker select:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 2px; }
+.composer-model-status { font-size: 12px; color: var(--ws-muted); padding: 4px 12px 0; overflow-wrap: anywhere; }
+.composer-model-status:empty { display: none; }
+.composer-model-status button { font: inherit; color: var(--ws-text); background: transparent; border: 1px solid var(--ws-line); border-radius: 6px; padding: 3px 7px; }
+@container (max-width: 390px) {
+  .composer-model-picker { order: -2; flex-basis: 100%; max-width: none; margin: 0 0 4px; }
+}
+
+.model-setup { width: min(420px, 92vw); padding: 22px; border-radius: 18px; border: 1px solid var(--ws-line); color: var(--ws-text); background: var(--ws-card); }
+.model-setup::backdrop { background: #0006; }
+.model-setup h3, .model-setup h4 { margin: 0 0 8px; }
+.model-setup p { margin: 0 0 16px; font-size: 14px; line-height: 1.5; }
+.model-setup a { color: inherit; text-decoration: underline; }
+.model-setup form { display: flex; gap: 8px; justify-content: flex-end; }
+.model-setup button { font: inherit; border: 1px solid var(--ws-line); background: var(--ws-panel); color: inherit; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+.model-setup button:last-child { background: var(--ws-accent); color: white; }

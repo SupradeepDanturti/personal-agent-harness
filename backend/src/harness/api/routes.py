@@ -23,6 +23,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
             await runtime.google.complete_auth(query.get('code', ''), query.get('state', ''))
             return Response('Google connected. Return to the assistant Connections tab.', media_type='text/plain')
         if method == 'GET':
+            if route == '/models':
+                from harness.integrations.models import catalog
+                return JSONResponse(await catalog(runtime.config))
             if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).list())
             if re.fullmatch(r'/spaces/[^/]+',route): return JSONResponse(Spaces(runtime.store,runtime.workspace).read(id_,opened=True))
             if route == '/discovery': return JSONResponse({'items': runtime.discovery.items(query.get('kind'), query.get('dismissed') == 'true'), 'settings': runtime.discovery.settings()})
@@ -31,7 +34,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.context_imports.source(id_))
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
             if re.fullmatch(r'/memory-documents/[^/]+',route): return JSONResponse(runtime.documents.read(id_))
-            if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key)})
+            if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key or (runtime.config.litellm_base_url and runtime.config.litellm_api_key))})
             attachment_match = re.fullmatch(r'/chat-sessions/([^/]+)/attachments/([^/]+)', route)
             if attachment_match:
                 attachment = await runtime.chat_attachments.resolve(*attachment_match.groups(), runtime.workspace, runtime.check_memory_file)
@@ -183,6 +186,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.cancel_task(id_))
             if re.fullmatch(r'/workflows/[^/]+/retry', route): return JSONResponse(runtime.retry_workflow(id_), 202)
             if route in ('/chat', '/chat-turns'):
+                await runtime.validate_chat_model(body)
                 turn, worker = runtime.submit_chat(body)
                 if route == '/chat-turns': return JSONResponse(turn, 202)
                 if worker: await asyncio.shield(worker)

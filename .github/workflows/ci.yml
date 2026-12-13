@@ -51,7 +51,7 @@ jobs:
         run: uv run --locked --directory backend python -u -m tests.ui_sessions_acceptance
       - name: Exercise chat commands, dictation and references
         working-directory: .
-        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance tests.ui_chat_attachments_acceptance
+        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance tests.ui_chat_attachments_acceptance tests.ui_model_picker_acceptance
       - name: Exercise agent-created projects and scoped discussions
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_projects_acceptance
@@ -88,6 +88,8 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: Reject tracked credential and runtime files
         run: python scripts/check-private-files.py
+      - name: Verify standalone provider configuration
+        run: python -m unittest discover -s gateway/tests -v
       - name: Check that the offline project guide is current
         run: python scripts/build-project-guide.py --check
       - run: uv run --locked --directory backend python -m compileall -q src

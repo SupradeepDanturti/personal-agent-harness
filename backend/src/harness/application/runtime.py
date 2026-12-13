@@ -161,14 +161,32 @@ class Runtime:
                 self.store.append_event('memory.projection-failed', {'message': safe_error(error)})
                 return {'error': 'Readable memory projection could not be refreshed. SQLite remains authoritative; managed files are blocked until refreshed.', 'revision': self.store.revision()}
 
+    async def validate_chat_model(self, body):
+        from harness.integrations.models import DEFAULT_MODEL_ID, catalog, selected_config
+        model_id = body.get('modelId', DEFAULT_MODEL_ID)
+        existing = self.chat_turns.get(body.get('requestId')) if isinstance(body.get('requestId'), str) else None
+        if model_id != DEFAULT_MODEL_ID and not existing:
+            selected_config(self.config, model_id)
+            discovered = await catalog(self.config)
+            self.discovered_model_ids = {item['id'] for item in discovered['models'] if item['configured']}
+            if model_id not in self.discovered_model_ids:
+                raise ValueError('Unknown or unavailable LiteLLM model ID; refresh the model list')
+
     def submit_chat(self, body):
         message = text(body.get('message')).strip()
         if not message or len(message) > 12000:
             raise ValueError('Message must have 1-12000 characters')
         if self.stopping:
             raise ValueError('Workspace is stopping')
+        from harness.integrations.models import DEFAULT_MODEL_ID, selected_config
+        model_id = body.get('modelId', DEFAULT_MODEL_ID)
+        if model_id != DEFAULT_MODEL_ID:
+            selected_config(self.config, model_id)
+            existing = self.chat_turns.get(body.get('requestId')) if isinstance(body.get('requestId'), str) else None
+            if not existing and model_id not in getattr(self, 'discovered_model_ids', set()):
+                raise ValueError('Unknown or unavailable LiteLLM model ID; refresh the model list')
         request_id = body.get('requestId', str(uuid4()))
-        turn = self.chat_turns.accept(request_id, body.get('sessionId', 'legacy'), message, body.get('replyToMessageId'), body.get('attachmentIds'))
+        turn = self.chat_turns.accept(request_id, body.get('sessionId', 'legacy'), message, body.get('replyToMessageId'), body.get('attachmentIds'), model_id)
         if turn['status'] not in ACTIVE_TURN_STATES:
             return turn, None
         waiter = self.chat_waiters.get(request_id)
@@ -219,6 +237,8 @@ class Runtime:
                 raise ValueError('The queued message is no longer available')
             conversion = self.research.conversion(turn, message)
             if conversion or requests_research(message):
+                if not conversion and turn['modelId'].startswith('litellm:'):
+                    raise ValueError('Research requires native hosted web search, which is unavailable for LiteLLM models')
                 if not conversion and not self.config.api_key:
                     raise ValueError('Configure OPENAI_API_KEY before starting research')
                 self.research.dispatch(turn, message, self.create_workflow, self.chat_turns, conversion)
@@ -269,7 +289,9 @@ class Runtime:
         return self.chat_turns.get(identifier)
 
     async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, diagnostic_run_id=None, research_stage=None):
-        if not self.config.api_key: raise ValueError('Configure OPENAI_API_KEY in .dev.vars')
+        from harness.integrations.models import selected_config
+        model_id = self.chat_turns.get(chat_turn_id)['modelId'] if chat_turn_id else self.config.model
+        run_config = selected_config(self.config, model_id)
         run_id = diagnostic_run_id or str(uuid4()); key = task['id'] if task else run_id
         receipt = {'runId': run_id}
         self.store.reserve_usage(run_id, self.config.daily_token_limit, self.config.run_token_reservation)
@@ -301,6 +323,8 @@ class Runtime:
         async def schedule(prompt, run_at, interval_seconds=None):
             ensure_active()
             if read_only: raise ValueError('This run is read-only')
+            if run_config.model.startswith('litellm:'):
+                raise ValueError('Model schedules are unavailable for LiteLLM chat turns')
             return self.create_schedule(dict(prompt=prompt, runAt=run_at, intervalSeconds=interval_seconds))
         def react_to_message(reaction):
             ensure_active()
@@ -308,8 +332,12 @@ class Runtime:
             return MessageReactions(self.store).set_assistant(turn['sessionId'], turn['userMessageId'], reaction)
         async def operate(operation, arguments_json):
             ensure_active()
+            if run_config.model.startswith('litellm:') and operation in ('workflow', 'delegate', 'schedule_cron'):
+                raise ValueError('Background workflows and subagents are unavailable for LiteLLM chat turns')
             args = json.loads(arguments_json)
             if not isinstance(args, dict): raise ValueError('Tool arguments must be a JSON object')
+            if run_config.model.startswith('litellm:') and operation == 'history_search' and args.get('semantic'):
+                raise ValueError('Semantic history search is unavailable for LiteLLM chat turns; use keyword search')
             if operation=='memory_documents' and args.get('action')=='save':
                 if memory_revision!=self.store.revision(): raise ValueError('Memory privacy revision changed during this run')
                 args={**args,'privacyRevision':memory_revision}
@@ -335,8 +363,8 @@ class Runtime:
         if not read_only and not no_tools:
             context += '\nDISCOVERY GUIDANCE\n' + self.discovery.guidance()
         try:
-            self.store.append_event('run.started', {**receipt, 'model': self.config.model, 'readOnly': read_only}, task['id'] if task else None)
-            async with asyncio.timeout(capabilities.timeout): result = await self.runner(self.config, prompt, context, capabilities)
+            self.store.append_event('run.started', {**receipt, 'model': run_config.model, 'readOnly': read_only}, task['id'] if task else None)
+            async with asyncio.timeout(capabilities.timeout): result = await self.runner(run_config, prompt, context, capabilities)
             ensure_active()
             self.store.append_event('run.completed', receipt, task['id'] if task else None)
             if not task: self.discovery.finish(run_id, True)

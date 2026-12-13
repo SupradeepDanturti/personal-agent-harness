@@ -73,6 +73,12 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
 }) {
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
+  const modelSetup = useRef<HTMLDialogElement>(null);
+  const [models, setModels] = useState<Item[]>([]);
+  const [defaultModelId, setDefaultModelId] = useState("gpt-6-luna");
+  const [modelsError, setModelsError] = useState("");
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsRevision, setModelsRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [messagePage, setMessagePage] = useState(emptyMessagePage);
   const [archived, setArchived] = useState(false);
@@ -90,6 +96,11 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const [searchBusy, setSearchBusy] = useState(false);
   const searchVersion = useRef(0);
   const requestDraft = useDraft(`chat-request:${selected}`);
+  const modelDraft = useDraft(`chat-model:${selected}`);
+  const requestModelDraft = useDraft(`chat-request-model:${selected}`);
+  const modelId = modelDraft.value || defaultModelId;
+  const selectedModel = models.find((entry) => entry.id === modelId);
+  const modelUnavailable = modelsLoading || (modelsError ? Boolean(modelDraft.value && modelDraft.value !== defaultModelId) : !selectedModel || selectedModel.configured !== true);
   const input = draft.value ?? "";
   const [search, setSearch] = useState("");
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -130,7 +141,24 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const editDraft = (value?: string) => {
     draft.write(value || undefined);
     requestDraft.write();
+    requestModelDraft.write();
   };
+
+  useEffect(() => {
+    let stale = false;
+    setModelsLoading(true);
+    setModelsError("");
+    api("/models").then((data) => {
+      if (stale) return;
+      const available = list(data, "models").filter((entry) => typeof entry.id === "string" && typeof entry.label === "string");
+      if (!available.length || typeof data.defaultModelId !== "string") throw new Error("Model list is unavailable.");
+      setModels(available);
+      setDefaultModelId(data.defaultModelId);
+    }).catch(() => {
+      if (!stale) { setModels([]); setModelsError("Could not load models. Retry to load other models."); }
+    }).finally(() => { if (!stale) setModelsLoading(false); });
+    return () => { stale = true; };
+  }, [api, modelsRevision]);
 
   useEffect(() => {
     if (!requestDraft.value || loadedSelection !== selected) return;
@@ -330,18 +358,24 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   };
   const send = () => {
     const message = input.trim() || (attachments.ids.length ? "Please review the attached files." : "");
-    if (!message || !attachments.ready || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
+    if (modelUnavailable || !message || !attachments.ready || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
     void run(async (valid) => {
       composerFocus.current = { sessionId: selected, origin: document.activeElement };
       const requestId = requestDraft.value ?? crypto.randomUUID();
       requestDraft.write(requestId);
+      const requestModelId = (requestDraft.value && requestModelDraft.value) || modelId;
+      requestModelDraft.write(requestModelId);
       let accepted: Item;
       try {
-        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, attachmentIds: attachments.ids, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
+        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, modelId: requestModelId, attachmentIds: attachments.ids, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
         if (accepted.id !== requestId || accepted.sessionId !== selected) throw new Error("Unexpected reply from the workspace.");
       } catch (error) {
         if (!valid()) return;
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500) throw error;
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          requestDraft.write();
+          requestModelDraft.write();
+          throw error;
+        }
         const recovered = await api(`/chat-turns/${encodeURIComponent(requestId)}`).catch(() => null);
         if (!valid()) return;
         if (recovered?.id !== requestId || recovered.sessionId !== selected) {
@@ -457,7 +491,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
             <button type="button" disabled={disabled || !current || preparingReply} onClick={() => updateSession({ archived: !readOnly })}>{readOnly ? "Restore chat" : "Archive chat"}</button>
           </div>
         </div>
-        <Feedback loading={loading} error={error} notice={!modelConfigured ? "Set up your model API key in the local workspace configuration, then restart the server to send messages." : undefined} />
+        <Feedback loading={loading} error={error} notice={!modelConfigured && !selectedModel?.configured && !modelsLoading ? "Set up your model API key in the local workspace configuration, then restart the server to send messages." : undefined} />
         {draft.warning && <Feedback notice={draft.warning} />}
         {renaming && <form className="chat-rename" onSubmit={(event) => { event.preventDefault(); if (title.trim()) updateSession({ title: title.trim() }); }}>
           <label className="native-field">Chat title<input aria-label="Chat title" maxLength={100} value={title} disabled={disabled} onChange={(event) => setTitle(event.target.value)} autoFocus /></label>
@@ -537,13 +571,36 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               <Commands disabled={disabled} focus={() => composer.current?.focus()}
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
                 findMessage={() => { setFinding(true); messageSearch.current?.focus(); }} />
-              <span className="composer-model" title="Shift + Enter for a new line">{model}</span>
+              <label className="composer-model-picker"><span className="visually-hidden">Model for this chat</span><select aria-label="Model for this chat" aria-describedby="chat-model-status" value={modelId} disabled={disabled || !selected || readOnly || modelsLoading || Boolean(requestDraft.value)} onChange={(event) => {
+                if (event.target.value === "setup") modelSetup.current?.showModal();
+                else modelDraft.write(event.target.value);
+              }}>
+                {!selectedModel && <option value={modelId}>{modelId === defaultModelId ? model || "GPT-6 Luna" : modelId}{modelId !== defaultModelId ? " · unavailable" : ""}</option>}
+                {modelsError && modelId !== defaultModelId && <option value={defaultModelId}>GPT-6 Luna · Native</option>}
+                {models.map((entry) => <option key={txt(entry.id)} value={txt(entry.id)} disabled={entry.configured !== true}>{txt(entry.label)} · {txt(entry.provider)}{entry.configured !== true ? " · setup needed" : ""}</option>)}
+                <option value="setup">Connect models…</option>
+              </select></label>
               <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
               {(input || attachments.ids.length > 0) && <button type="button" aria-label="Discard draft" title="Discard draft" className="composer-tool" disabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>}
               {runningTurn && <button type="button" aria-label="Cancel reply" title="Cancel reply" className="composer-tool" disabled={disabled} onClick={() => cancelTurn(runningTurn)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button>}
-              <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+              <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={modelUnavailable || disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
           </form>
+          <dialog ref={modelSetup} className="model-setup" aria-label="Connect models">
+            <h3>Connect models</h3>
+            <p>The selected provider receives your message, conversation context and tool results. Your choice applies to new messages in this chat tab.</p>
+            <h4>OpenCode</h4>
+            <p>Use a <a href="https://opencode.ai/docs/console/api/" target="_blank" rel="noreferrer">Console API key</a> to load compatible models. Usage may cost credits.</p>
+            <h4>ChatGPT</h4>
+            <p>Use your subscription with a supported Codex model. Start device sign-in from the gateway terminal and confirm the code in your browser.</p>
+            <p>Keep keys and sign-in codes out of chat. Follow the <a href="https://github.com/SupradeepDanturti/personal-agent-harness/blob/main/docs/model-gateway.md" target="_blank" rel="noreferrer">LiteLLM setup guide</a> on the machine running the app.</p>
+            <form method="dialog"><button type="submit">Close</button><button type="submit" onClick={() => setModelsRevision(value => value + 1)}>Refresh models</button></form>
+          </dialog>
+          <div id="chat-model-status" className="composer-model-status" role="status">
+            {modelsLoading ? "Loading models…" : modelsError ? <>{modelsError} <button type="button" onClick={() => setModelsRevision((value) => value + 1)}>Retry models</button></> : modelUnavailable ? "This model is unavailable. Choose a configured model to send." : null}
+            {selectedModel?.supportsResearch === false && " Hosted web research is unavailable for this model. Use the native model for subagents and schedules."}
+            {requestDraft.value && " Model is fixed while this send is awaiting confirmation."}
+          </div>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>
             <p>Context preparation model calls: {Number(context.modelCalls)}. Character counts are not token counts.</p>
             {list(context, "sources").length ? <ul>{list(context, "sources").map((source, index) => <li key={`${txt(source.kind)}-${txt(source.id)}-${index}`}>{txt(source.title)} <span>({txt(source.kind)} / {txt(source.id)})</span></li>)}</ul> : <p>No saved sources included.</p>}
