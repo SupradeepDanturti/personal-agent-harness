@@ -1,0 +1,55 @@
+services:
+  app:
+    environment:
+      LITELLM_BASE_URL: http://model-gateway:4000/v1
+      LITELLM_API_KEY: ${LITELLM_API_KEY:?Run scripts/model-gateway.py configure first}
+    depends_on:
+      model-gateway:
+        condition: service_healthy
+  model-gateway:
+    image: personal-agent-harness:model-gateway
+    build:
+      context: ./gateway
+    init: true
+    env_file: .model-gateway.env
+    command: ["--config", "/config/config.json", "--host", "0.0.0.0", "--port", "4000", "--num_workers", "1"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./.model-gateway/config.json:/config/config.json:ro
+      - model-gateway-chatgpt:/tokens
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=134217728
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+  model-gateway-login:
+    profiles: [gateway-login]
+    image: personal-agent-harness:model-gateway
+    build:
+      context: ./gateway
+    init: true
+    entrypoint: ["python", "-c", "from litellm.llms.chatgpt.authenticator import Authenticator; Authenticator().get_access_token()"]
+    stdin_open: true
+    tty: true
+    volumes:
+      - model-gateway-chatgpt:/tokens
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=134217728
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1
+volumes:
+  model-gateway-chatgpt:
