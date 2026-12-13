@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Api } from "../../api/client";
@@ -79,17 +80,17 @@ export function ArtifactEditor({ api, path, initial, sha, close, navigate }: {
       setError("Finish sending the current draft before adding a selection.");
       return;
     }
-    draft.write(next);
-    setSelection("");
-    setError("");
-    if (view !== "Chat") { close(); navigate("Chat"); }
+    flushSync(() => {
+      draft.write(next);
+      setSelection("");
+      setError("");
+      if (view !== "Chat" || matchMedia("(max-width: 1120px)").matches) close();
+    });
+    if (view !== "Chat") navigate("Chat");
     else {
-      if (matchMedia("(max-width: 1120px)").matches) close();
-      requestAnimationFrame(() => {
-        const field = document.querySelector<HTMLTextAreaElement>("#message");
-        field?.focus();
-        field?.setSelectionRange(next.length, next.length);
-      });
+      const field = document.querySelector<HTMLTextAreaElement>("#message");
+      field?.focus();
+      field?.setSelectionRange(next.length, next.length);
     }
   }
   return <>
