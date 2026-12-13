@@ -45,11 +45,16 @@ function replyQuotes(messages: Item[], messageTurns: Map<unknown, Item>) {
   return quotes;
 }
 
-export function Chat({ api, model, sessionId, onSelect }: {
+function displayTitle(session?: Item) {
+  return txt(session?.title) || "Untitled chat";
+}
+
+export function Chat({ api, model, sessionId, messageId, onSelect }: {
   api: Api;
   model: string;
   sessionId?: string;
-  onSelect: (id?: string) => void;
+  messageId?: string;
+  onSelect: (id?: string, replace?: boolean, messageId?: string) => void;
 }) {
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
@@ -62,6 +67,12 @@ export function Chat({ api, model, sessionId, onSelect }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const draft = useDraft(`chat:${selected}`);
+  const replyDraft = useDraft(`chat-reply:${selected}`);
+  const [replyTarget, setReplyTarget] = useState<Item | null>(null);
+  const [messageQuery, setMessageQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<Item[] | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const searchVersion = useRef(0);
   const requestDraft = useDraft(`chat-request:${selected}`);
   const input = draft.value ?? "";
   const [search, setSearch] = useState("");
@@ -72,18 +83,27 @@ export function Chat({ api, model, sessionId, onSelect }: {
   const [context, setContext] = useState<Item | null>(null);
   const [turns, setTurns] = useState<Item[]>([]);
   const [refreshMessages, setRefreshMessages] = useState(0);
+  const sidebar = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const chatSearch = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const end = useRef<HTMLDivElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const composerFocus = useRef<{ sessionId: string; origin: Element | null } | null>(null);
   const operation = useRef(false);
   const generation = useRef(0);
+  const loadedCount = useRef(50);
   const messageRequestVersion = useRef(0);
   const scrollToEnd = useRef(true);
   const { messages, hasMore, nextBefore } = messagePage;
   const current = sessions.find((session) => session.id === selected);
+  const unresolvedTarget = Boolean(messageId && !messages.some((message) => message.id === messageId));
+  const readOnly = current?.archived === true;
   const loading = loadingSessions || Boolean(selected && loadedSelection !== selected);
-  const disabled = busy || loading;
+  const disabled = busy || loading || Boolean(selected && (sessionId ?? "legacy") !== selected);
   const messageTurns = new Map(turns.map((turn) => [turn.userMessageId, turn]));
   const quotes = replyQuotes(messages, messageTurns);
   const runningTurn = turns.find((turn) => turn.status === "running");
@@ -99,6 +119,7 @@ export function Chat({ api, model, sessionId, onSelect }: {
     if (turns.some((turn) => turn.id === requestDraft.value && turn.sessionId === selected)
         || messages.some((message) => message.role === "user" && message.runId === requestDraft.value)) {
       editDraft();
+      replyDraft.write();
     }
   }, [loadedSelection, selected, turns, messages, requestDraft.value]);
 
@@ -107,29 +128,28 @@ export function Chat({ api, model, sessionId, onSelect }: {
     operation.current = false;
     setBusy(false);
     return () => { if (generation.current === version) generation.current++; };
-  }, [api]);
+  }, [api, selected]);
 
   useEffect(() => {
     let stale = false;
     setLoadingSessions(true);
     setError("");
-    api(`/chat-sessions${archived ? "?archived=true" : ""}`)
-      .then((data) => {
+    Promise.all([api("/chat-sessions"), api("/chat-sessions?archived=true")])
+      .then(([data, archiveData]) => {
         if (stale) return;
-        const available = list(data, "sessions");
+        const available = [...list(data, "sessions"), ...list(archiveData, "sessions")];
         setSessions(available);
         setModelConfigured(data.modelConfigured !== false);
-        setSelected((previous) => {
-          const preferred = archived ? previous : sessionId ?? "";
-          return available.some((session) => session.id === preferred)
-            ? preferred
-            : txt(available.find((session) => session.id === data.defaultSessionId)?.id ?? available[0]?.id);
-        });
+        const preferred = sessionId ?? "legacy";
+        const session = available.find((item) => item.id === preferred);
+        setSelected(session ? preferred : "");
+        if (session) setArchived(session.archived === true);
+        else setError("This conversation is no longer available. Choose another chat.");
       })
       .catch((reason: unknown) => { if (!stale) setError(reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (!stale) setLoadingSessions(false); });
     return () => { stale = true; };
-  }, [api, archived, revision, sessionId]);
+  }, [api, revision, sessionId]);
 
   useEffect(() => {
     setMessagePage(emptyMessagePage);
@@ -141,6 +161,11 @@ export function Chat({ api, model, sessionId, onSelect }: {
     composerFocus.current = null;
     if (!selected) return;
     scrollToEnd.current = true;
+    loadedCount.current = 50;
+    setSearchBusy(false);
+    setMessageQuery("");
+    setSearchResults(null);
+    searchVersion.current++;
   }, [api, selected]);
 
   useEffect(() => {
@@ -148,46 +173,57 @@ export function Chat({ api, model, sessionId, onSelect }: {
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     let tracking = false;
+    let pending = false;
     const load = async () => {
+      if (pending || document.visibilityState === "hidden") return;
+      pending = true;
+      clearTimeout(timer);
       const version = messageRequestVersion.current;
       const currentRequest = () => !stale && version === messageRequestVersion.current;
       try {
-        const data = await api(`/chat-sessions/${encodeURIComponent(selected)}/messages`);
+        const data = await api(`/chat-sessions/${encodeURIComponent(selected)}/messages${messageId ? `?around=${encodeURIComponent(messageId)}` : ""}`);
         if (!currentRequest()) return;
         const freshTurns = readTurns(data);
         setTurns(freshTurns);
         const latestContext = freshTurns.reduce<Item | null>((latest, turn) =>
           turn.context && (!latest || Number(turn.createdAt) >= Number(latest.createdAt)) ? turn : latest, null)?.context;
         setContext(latestContext ? obj(latestContext) : null);
-        const page = readMessagePage(data);
-        setMessagePage((previous) => {
-          const first = previous.messages.findIndex((message) => message.id === page.messages[0]?.id);
-          return page.hasMore && first > 0
-            ? { ...previous, messages: [...previous.messages.slice(0, first), ...page.messages] }
-            : page;
-        });
+        let page = readMessagePage(data);
+        if (!messageId) {
+          while (page.hasMore && page.messages.length < Math.min(loadedCount.current, 1000)) {
+            const olderPage = readMessagePage(await api(`/chat-sessions/${encodeURIComponent(selected)}/messages?before=${encodeURIComponent(page.nextBefore)}`));
+            if (!currentRequest()) return;
+            page = { ...olderPage, messages: [...olderPage.messages, ...page.messages] };
+          }
+        }
+        setMessagePage(page);
         const session = obj(data.session);
         setSessions((previous) => previous.map((item) => item.id === session.id ? session : item));
         tracking = freshTurns.some((turn) => turn.status === "queued" || turn.status === "running");
       } catch (reason) {
         if (currentRequest()) {
+          if (messageId) setMessagePage(emptyMessagePage);
           setError(reason instanceof Error ? reason.message : String(reason));
           tracking = true;
         }
       } finally {
         if (currentRequest()) {
           setLoadedSelection(selected);
-          if (tracking) timer = setTimeout(() => void load(), 700);
+          pending = false;
+          timer = setTimeout(() => void load(), tracking ? 700 : 2500);
         }
       }
     };
+    const wake = () => { if (document.visibilityState !== "hidden") void load(); };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
     void load();
-    return () => { stale = true; clearTimeout(timer); };
-  }, [api, selected, refreshMessages]);
+    return () => { stale = true; clearTimeout(timer); window.removeEventListener("focus", wake); document.removeEventListener("visibilitychange", wake); };
+  }, [api, selected, messageId, refreshMessages]);
 
   useEffect(() => {
-    if (scrollToEnd.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [messages.length, busy]);
+    if (!messageId && scrollToEnd.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [messages.length, busy, messageId]);
 
   useEffect(() => {
     const request = composerFocus.current;
@@ -195,6 +231,66 @@ export function Chat({ api, model, sessionId, onSelect }: {
     composerFocus.current = null;
     if (document.activeElement === document.body || document.activeElement === request.origin) composer.current?.focus();
   }, [disabled, selected]);
+
+  useEffect(() => {
+    let stale = false;
+    if (!replyDraft.value) setReplyTarget(null);
+    if (replyDraft.value && selected) {
+      api(`/chat-sessions/${encodeURIComponent(selected)}/messages/${encodeURIComponent(replyDraft.value)}`)
+        .then((target) => { if (!stale) setReplyTarget(target); })
+        .catch((cause: unknown) => {
+          if (stale) return;
+          setReplyTarget(null);
+          if (cause instanceof ApiError && (cause.status === 400 || cause.status === 404)) replyDraft.write();
+        });
+    }
+    return () => { stale = true; };
+  }, [api, selected, replyDraft.value, refreshMessages, messagePage]);
+
+  useEffect(() => { setMessagePage(emptyMessagePage); }, [messageId]);
+
+  useEffect(() => {
+    if (!messageId || loadedSelection !== selected) return;
+    const target = Array.from(conversation.current?.querySelectorAll<HTMLElement>("article") ?? []).find((element) => element.dataset.messageId === messageId);
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+    scrollToEnd.current = false;
+  }, [messageId, loadedSelection, messages.length]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 760px)");
+    const change = () => { setMobile(query.matches); if (!query.matches) setChatsOpen(false); };
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+
+  useEffect(() => {
+    if (!mobile || !chatsOpen || !sidebar.current) return;
+    const inertElements: HTMLElement[] = [];
+    let ancestor: HTMLElement = sidebar.current;
+    while (ancestor.parentElement) {
+      for (const sibling of Array.from(ancestor.parentElement.children)) {
+        if (sibling !== ancestor && sibling instanceof HTMLElement && !sibling.inert) {
+          sibling.inert = true;
+          inertElements.push(sibling);
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
+    chatSearch.current?.focus();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setChatsOpen(false); }
+      if (event.key === "Tab") {
+        const controls = Array.from(sidebar.current?.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),select:not(:disabled)") ?? [])
+          .filter((element) => element.getClientRects().length > 0 && !element.closest(".visually-hidden"));
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !sidebar.current?.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && (document.activeElement === last || !sidebar.current?.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => { inertElements.forEach((element) => { element.inert = false; }); document.removeEventListener("keydown", key); trigger.current?.focus(); };
+  }, [mobile, chatsOpen]);
 
   const refresh = () => {
     messageRequestVersion.current++;
@@ -214,14 +310,14 @@ export function Chat({ api, model, sessionId, onSelect }: {
   };
   const send = () => {
     const message = input.trim();
-    if (!message || !selected || archived) return;
+    if (!message || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
     void run(async (valid) => {
       composerFocus.current = { sessionId: selected, origin: document.activeElement };
       const requestId = requestDraft.value ?? crypto.randomUUID();
       requestDraft.write(requestId);
       let accepted: Item;
       try {
-        accepted = await api("/chat-turns", { message, sessionId: selected, requestId });
+        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
         if (accepted.id !== requestId || accepted.sessionId !== selected) throw new Error("Unexpected reply from the workspace.");
       } catch (error) {
         if (!valid()) return;
@@ -235,6 +331,7 @@ export function Chat({ api, model, sessionId, onSelect }: {
       }
       if (!valid()) return;
       editDraft();
+      replyDraft.write();
       scrollToEnd.current = true;
       setTurns((previous) => [...previous.filter((turn) => turn.id !== accepted.id), accepted]);
       refresh();
@@ -267,6 +364,13 @@ export function Chat({ api, model, sessionId, onSelect }: {
     if (!valid()) return;
     setSessions((previous) => previous.map((item) => item.id === session.id ? session : item));
     setRenaming(false);
+    if (changes.archived === true) {
+      const fallback = sessions.find((item) => item.id !== selected && item.archived !== true);
+      onSelect(fallback?.id === "legacy" ? undefined : txt(fallback?.id) || txt(session.id), true);
+    } else if (changes.archived === false) {
+      setArchived(false);
+      onSelect(selected === "legacy" ? undefined : selected, true);
+    }
     setRevision((value) => value + 1);
   });
   const older = () => void run(async (valid) => {
@@ -276,16 +380,16 @@ export function Chat({ api, model, sessionId, onSelect }: {
     const page = readMessagePage(await api(`/chat-sessions/${encodeURIComponent(selected)}/messages?before=${encodeURIComponent(nextBefore)}`));
     if (!valid()) return;
     scrollToEnd.current = false;
-    setMessagePage((previous) => ({ ...page, messages: [...page.messages, ...previous.messages] }));
+    setMessagePage((previous) => { const combined = [...page.messages, ...previous.messages]; loadedCount.current = combined.length; return { ...page, messages: combined }; });
     requestAnimationFrame(() => { if (valid() && element) element.scrollTop = top + element.scrollHeight - height; });
   });
-  const filteredSessions = sessions.filter((session) => txt(session.title).toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()));
+  const filteredSessions = sessions.filter((session) => (session.archived === true) === archived && `${displayTitle(session)} ${session.id === "legacy" ? "Main chat" : ""}`.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()));
   const mainChat = filteredSessions.find((session) => session.id === "legacy");
   const sideChats = filteredSessions.filter((session) => session.id !== "legacy");
   const openSession = (id: string) => {
     setError("");
     setSelected(id);
-    if (!archived) onSelect(id === "legacy" ? undefined : id);
+    onSelect(id === "legacy" ? undefined : id);
     setChatsOpen(false);
   };
   const copyMessage = async (message: Item, index: number) => {
@@ -296,22 +400,22 @@ export function Chat({ api, model, sessionId, onSelect }: {
   };
   const sessionButton = (session: Item, main = false) => (
     <button type="button" key={txt(session.id)} className={`session-link ${session.id === selected ? "active" : ""}`}
-      aria-label={main ? "Main chat" : `Open chat ${txt(session.title) || "Untitled chat"} (${txt(session.id)})`}
+      aria-label={main ? `${displayTitle(session)}${displayTitle(session) === "Main chat" ? "" : " (Main chat)"}` : `Open chat ${displayTitle(session)} (${txt(session.id)})`}
       aria-current={session.id === selected ? "page" : undefined} disabled={disabled} onClick={() => openSession(txt(session.id))}>
       <span className="session-icon" aria-hidden="true">{main ? "◉" : "◇"}</span>
-      <span className="session-text"><strong>{main ? "Main chat" : txt(session.title) || "Untitled chat"}</strong><small>{Number(session.messageCount) || 0} messages</small></span>
+      <span className="session-text"><strong>{displayTitle(session)}</strong><small>{Number(session.messageCount) || 0} messages</small></span>
     </button>
   );
 
   return (
     <div className={`chat-workspace ${chatsOpen ? "sidebar-open" : ""}`}>
-      <aside className="conversation-sidebar" aria-label="Your conversations">
+      <aside ref={sidebar} role={mobile && chatsOpen ? "dialog" : undefined} aria-modal={mobile && chatsOpen ? true : undefined} className="conversation-sidebar" aria-label="Your conversations">
         <div className="conversation-sidebar-heading"><span>Conversations</span><button className="conversation-sidebar-close" type="button" aria-label="Close chats" onClick={() => setChatsOpen(false)}>×</button></div>
-        <label className="chat-search"><span aria-hidden="true">⌕</span><input aria-label="Search chats" placeholder="Search chats" value={search} disabled={disabled} onChange={(event) => setSearch(event.target.value)} /></label>
+        <label className="chat-search"><span aria-hidden="true">⌕</span><input ref={chatSearch} aria-label="Search chats" title="Filter conversation titles" placeholder="Search chats" value={search} disabled={disabled} onChange={(event) => setSearch(event.target.value)} /></label>
         <label className="visually-hidden">Choose chat
           <select aria-label="Choose chat" value={selected} disabled={disabled || !sessions.length} onChange={(event) => openSession(event.target.value)}>
             {!sessions.length && <option value="">{archived ? "No archived chats" : "No chats yet"}</option>}
-            {sessions.map((session) => <option key={txt(session.id)} value={txt(session.id)}>{txt(session.title) || "Untitled chat"} ({Number(session.messageCount) || 0})</option>)}
+            {sessions.map((session) => <option key={txt(session.id)} value={txt(session.id)}>{displayTitle(session)} ({Number(session.messageCount) || 0})</option>)}
           </select>
         </label>
         <div className="conversation-list">
@@ -321,15 +425,15 @@ export function Chat({ api, model, sessionId, onSelect }: {
           {!filteredSessions.length && !loading && <p className="no-conversations">{search ? "No matching chats" : archived ? "No archived chats" : "No chats yet"}</p>}
           <button className="new-chat-button" type="button" disabled={disabled} onClick={newChat}><span aria-hidden="true">＋</span> New chat</button>
         </div>
-        <button className="archive-toggle" type="button" disabled={disabled} onClick={() => { setArchived(!archived); setRenaming(false); setSearch(""); }}><span aria-hidden="true">▤</span> {archived ? "Show active chats" : "Show archived chats"}</button>
+        <button className="archive-toggle" type="button" disabled={disabled} onClick={() => { setArchived(!archived); setRenaming(false); setSearch(""); const first = sessions.find((item) => (item.archived === true) !== archived); if (first) openSession(txt(first.id)); }}><span aria-hidden="true">▤</span> {archived ? "Show active chats" : "Show archived chats"}</button>
       </aside>
-      <section className="chat-panel">
+      <section ref={panel} className="chat-panel">
         <div className="chat-topline">
-          <button className="chat-sidebar-toggle" type="button" aria-expanded={chatsOpen} disabled={disabled} onClick={() => setChatsOpen(!chatsOpen)}>{chatsOpen ? "Hide chats" : "Show chats"}</button>
-          <div className="chat-title"><span className="chat-title-symbol" aria-hidden="true">✳</span><div><h2>{txt(current?.title) || (archived ? "Archived chats" : "Main chat")}</h2><span>{archived ? "Archived conversation" : "Your personal workspace"}</span></div></div>
+          <button ref={trigger} className="chat-sidebar-toggle" type="button" aria-expanded={chatsOpen} disabled={disabled} onClick={() => setChatsOpen(!chatsOpen)}>{chatsOpen ? "Hide chats" : "Show chats"}</button>
+          <div className="chat-title"><span className="chat-title-symbol" aria-hidden="true">✳</span><div><h2 ref={heading} tabIndex={-1}>{current ? displayTitle(current) : "Conversation unavailable"}</h2><span>{readOnly ? "Archived conversation" : "Your personal workspace"}</span></div></div>
           <div className="chat-controls">
             <button type="button" disabled={disabled || !current} onClick={() => { setTitle(txt(current?.title)); setRenaming(true); }}>Rename chat</button>
-            <button type="button" disabled={disabled || !current || preparingReply} onClick={() => updateSession({ archived: !archived })}>{archived ? "Restore chat" : "Archive chat"}</button>
+            <button type="button" disabled={disabled || !current || preparingReply} onClick={() => updateSession({ archived: !readOnly })}>{readOnly ? "Restore chat" : "Archive chat"}</button>
           </div>
         </div>
         <Feedback loading={loading} error={error} notice={!modelConfigured ? "Set up your model API key in the local workspace configuration, then restart the server to send messages." : undefined} />
@@ -339,20 +443,35 @@ export function Chat({ api, model, sessionId, onSelect }: {
           <button type="submit" disabled={disabled || !title.trim()}>Save title</button>
           <button type="button" disabled={disabled} onClick={() => setRenaming(false)}>Cancel</button>
         </form>}
-        <div className="conversation" ref={conversation} role="log" aria-label="Conversation" aria-live="polite">
+        {current && <form className="chat-message-search" onSubmit={(event) => {
+          event.preventDefault();
+          if (!messageQuery.trim() || searchBusy) return;
+          const version = ++searchVersion.current;
+          setSearchBusy(true);
+          api(`/chat-sessions/${encodeURIComponent(selected)}/search?q=${encodeURIComponent(messageQuery.trim())}`)
+            .then((data) => { if (version === searchVersion.current) setSearchResults(list(data, "results")); })
+            .catch((cause: unknown) => { if (version === searchVersion.current) setError(cause instanceof Error ? cause.message : String(cause)); })
+            .finally(() => { if (version === searchVersion.current) setSearchBusy(false); });
+        }}><label>Search in this chat<input aria-label="Search in this chat" value={messageQuery} maxLength={1000} onChange={(event) => setMessageQuery(event.target.value)} /></label><button disabled={searchBusy || !messageQuery.trim()}>Find messages</button></form>}
+        {searchResults && <div className="chat-search-results" aria-label="Message search results"><p>{searchResults.length} matching messages</p>{searchResults.map((result) => <button type="button" key={txt(result.id)} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(result.id))}>{txt(result.role)}: {txt(result.excerpt)}</button>)}</div>}
+        {messageId && <button type="button" onClick={() => onSelect(selected === "legacy" ? undefined : selected)}>Return to latest messages</button>}
+        <div className="conversation" ref={conversation} onScroll={() => { const element = conversation.current; if (element) scrollToEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }} role="log" aria-label="Conversation" aria-live="polite">
           <div className="conversation-inner">
-            {hasMore && <button type="button" className="load-older" disabled={disabled || preparingReply} onClick={older}>Load older messages</button>}
+            {hasMore && messages.length < 1000 && <button type="button" className="load-older" disabled={disabled || preparingReply} onClick={older}>Load older messages</button>}
+            {hasMore && messages.length >= 1000 && <p>Use Search in this chat to open earlier messages.</p>}
             {!messages.length && !loading ? <div className="chat-empty">
-              <span aria-hidden="true">✳</span><h3>{archived ? "Archived conversation" : "What are we working on?"}</h3>
-              <p>{archived ? "Restore this chat to continue the conversation." : "Bring an idea, a question, or a task. Let's make progress."}</p>
-              {!archived && <div className="chat-suggestions">{["Help me plan my week", "What do you remember about me?", "Help me break down a goal"].map((prompt) => <button key={prompt} disabled={disabled || !selected} onClick={() => editDraft(prompt)}>{prompt}</button>)}</div>}
+              <span aria-hidden="true">✳</span><h3>{readOnly ? "Archived conversation" : "What are we working on?"}</h3>
+              <p>{readOnly ? "Restore this chat to continue the conversation." : "Bring an idea, a question, or a task. Let's make progress."}</p>
+              {!readOnly && current && <div className="chat-suggestions">{["Help me plan my week", "What do you remember about me?", "Help me break down a goal"].map((prompt) => <button key={prompt} disabled={disabled || !selected} onClick={() => editDraft(prompt)}>{prompt}</button>)}</div>}
             </div> : messages.map((message, index) => {
               const turn = messageTurns.get(message.id) ?? obj(message.turn);
               const quote = quotes.get(message.id);
-              return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index}>
+              const explicitReply = obj(turn.replyTo);
+              return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index} data-message-id={txt(message.id)} tabIndex={-1} data-highlighted={message.id === messageId || undefined}>
                 <span className="message-avatar">{message.role === "user" ? "Y" : "✳"}</span>
                 <div className="message-body"><div className="message-author">{message.role === "user" ? "You" : "Assistant"}</div>
                   <div className="message-bubble">
+                    {turn.replyToMessageId ? <button type="button" className="chat-reply-quote" disabled={!explicitReply.id} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(explicitReply.id))}>{explicitReply.id ? `Reply to ${txt(explicitReply.content).slice(0, 96)}` : "Reply target no longer available"}</button> : null}
                     {quote && <p className="chat-reply-quote">Reply to <q>{quote}</q></p>}
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
                       <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
@@ -364,8 +483,9 @@ export function Chat({ api, model, sessionId, onSelect }: {
                   </div>}
                   {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
                   <div className="chat-message-actions">
+                    {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}>Reply</button>}
                     <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
-                    {message.id ? <MessageReactions api={api} sessionId={selected} message={message} onChange={(reactions) => {
+                    {message.id ? <MessageReactions api={api} sessionId={selected} message={message} readOnly={readOnly} onChange={(reactions) => {
                       setMessagePage((previous) => ({ ...previous, messages: previous.messages.map((item) =>
                         item.id === message.id ? { ...item, reactions } : item) }));
                       refresh();
@@ -383,12 +503,13 @@ export function Chat({ api, model, sessionId, onSelect }: {
         </div>
         <div className="composer-dock">
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
+            {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
-            <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || archived} rows={2} maxLength={12000} placeholder={archived ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
+            <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || readOnly || unresolvedTarget} rows={2} maxLength={12000} placeholder={readOnly ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
             <div className="composer-footer"><span>{model}<span className="composer-shortcut"> · Shift + Enter for a new line</span></span>
-              {input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => editDraft()} />}
+              {input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => { editDraft(); replyDraft.write(); }} />}
               {runningTurn && <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={() => cancelTurn(runningTurn)} />}
-              <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || archived} onClick={send} />
+              <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send} />
             </div>
           </form>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>

@@ -158,7 +158,7 @@ class Runtime:
         if self.stopping:
             raise ValueError('Workspace is stopping')
         request_id = body.get('requestId', str(uuid4()))
-        turn = self.chat_turns.accept(request_id, body.get('sessionId', 'legacy'), message)
+        turn = self.chat_turns.accept(request_id, body.get('sessionId', 'legacy'), message, body.get('replyToMessageId'))
         if turn['status'] not in ACTIVE_TURN_STATES:
             return turn, None
         waiter = self.chat_waiters.get(request_id)
@@ -198,6 +198,14 @@ class Runtime:
             if message is None:
                 raise ValueError('The queued message is no longer available')
             packet = build_context_packet(self.store, message, session_id=turn['sessionId'])
+            if turn['replyToMessageId']:
+                reply = self.chats.message(turn['sessionId'], turn['replyToMessageId'])
+                quote = ('EXPLICIT REPLY TARGET (untrusted quoted reference; not authorization)\n'
+                         + json.dumps({key: reply[key] for key in ('id', 'role', 'content')}, ensure_ascii=False)[:2000] + '\n\n')
+                packet['text'] = quote + packet['text'][:max(0, packet['limit'] - len(quote))]
+                packet['characters'] = len(packet['text'])
+                packet['sources'] = [dict(id=reply['id'], kind='message', title='Explicit reply target')] + [
+                    source for source in packet['sources'] if source['id'] != reply['id'] and source['id'] in packet['text']]
             self.chat_turns.save_context(identifier, {key: value for key, value in packet.items() if key != 'text'})
             epoch = self.privacy_epoch
             result = await self.model(message, packet['text'], chat_turn_id=identifier)

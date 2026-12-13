@@ -14,10 +14,11 @@ const choices = [
 
 type Choice = (typeof choices)[number];
 
-export function MessageReactions({ api, sessionId, message, onChange }: {
+export function MessageReactions({ api, sessionId, message, onChange, readOnly = false }: {
   api: Api;
   sessionId: string;
   message: Item;
+  readOnly?: boolean;
   onChange: (reactions: Item[]) => void;
 }) {
   const id = useId();
@@ -41,7 +42,7 @@ export function MessageReactions({ api, sessionId, message, onChange }: {
   }, [open]);
 
   const choose = async (choice: Choice) => {
-    if (saving.current) return;
+    if (saving.current || readOnly) return;
     saving.current = true;
     setPending(true);
     setOpen(false);
@@ -75,11 +76,11 @@ export function MessageReactions({ api, sessionId, message, onChange }: {
       <button type="button" className={`message-reaction-trigger${owner ? " has-reaction" : ""}`} ref={trigger}
         aria-label={owner ? `Change reaction, currently ${owner.label}` : "Add reaction"}
         title={owner ? `You reacted with ${owner.label}` : "Add reaction"}
-        aria-controls={open ? id : undefined} aria-expanded={open} aria-disabled={pending}
-        onClick={() => { if (!pending) setOpen((value) => !value); }}>
+        aria-controls={open ? id : undefined} aria-expanded={open} aria-disabled={pending || readOnly} disabled={readOnly}
+        onClick={() => { if (!pending && !readOnly) setOpen((value) => !value); }}>
         <span aria-hidden="true">{owner?.emoji ?? "☺"}</span>
       </button>
-      {open && <div id={id} className="message-reaction-picker" role="group" aria-label="Choose a reaction">
+      {open && !readOnly && <div id={id} className="message-reaction-picker" role="group" aria-label="Choose a reaction">
         {choices.map((choice) => <button type="button" key={choice.name} aria-label={choice.label}
           aria-pressed={choice.name === owner?.name} title={choice.name === owner?.name ? `Remove ${choice.label}` : choice.label}
           onClick={() => void choose(choice)}><span aria-hidden="true">{choice.emoji}</span></button>)}

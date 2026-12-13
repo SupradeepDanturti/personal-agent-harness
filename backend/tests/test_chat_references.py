@@ -1,0 +1,99 @@
+import asyncio
+import json
+from urllib.parse import urlsplit, parse_qsl
+from contextlib import closing
+
+from harness.knowledge.recall import RecallIndex
+from harness.knowledge.sessions import ChatSessions
+from harness.persistence.store import LocalStore
+from tests.offline_loop import OfflineAsyncCase
+from tests.test_runtime import RuntimeTests
+
+
+class ChatReferenceTests(OfflineAsyncCase):
+    asyncSetUp = RuntimeTests.asyncSetUp
+    asyncTearDown = RuntimeTests.asyncTearDown
+    runner = RuntimeTests.runner
+    async def request(self, path, body=None, method=None):
+        parsed = urlsplit(path)
+        response = await self.runtime.dispatch(method or ('GET' if body is None else 'POST'), '/api' + parsed.path, body, dict(parse_qsl(parsed.query)))
+        return response.status_code, json.loads(response.body)
+
+    async def test_search_window_location_and_cross_chat_validation(self):
+        chat = self.runtime.chats.create({'title': 'Search fixture'})
+        ids = []
+        for index in range(120):
+            ids.append(self.runtime.store.add_message('user', f'Body marker {index:03d}', session_id=chat['id'])['id'])
+        status, result = await self.request('/chat-sessions/' + chat['id'] + '/search?q=marker%20005')
+        self.assertEqual(status, 200, result)
+        self.assertEqual([item['id'] for item in result['results']], [ids[5]])
+        status, window = await self.request('/chat-sessions/' + chat['id'] + '/messages?around=' + ids[5])
+        self.assertEqual(status, 200, window)
+        self.assertIn(ids[5], [item['id'] for item in window['messages']])
+        self.assertLessEqual(len(window['messages']), 50)
+        self.assertEqual(RecallIndex(self.runtime.store).read('message', ids[5])['sessionId'], chat['id'])
+        self.assertEqual((await self.request('/chat-turns', {'requestId': 'cross', 'message': 'Reply', 'replyToMessageId': ids[5]}))[0], 400)
+        self.assertEqual((await self.request('/chat-sessions/legacy/messages?around=' + ids[5]))[0], 400)
+        self.runtime.chats.update(chat['id'], {'archived': True})
+        self.assertTrue((await self.request('/chat-sessions/' + chat['id'] + '/messages?around=' + ids[5]))[1]['session']['archived'])
+        self.runtime.store.db.execute('DELETE FROM messages WHERE id=?', (ids[5],))
+        self.assertEqual((await self.request('/chat-sessions/' + chat['id'] + '/messages?around=' + ids[5]))[0], 400)
+        self.assertEqual(self.runtime.chats.search(chat['id'], 'marker 005')['results'], [])
+        self.assertEqual(self.runtime.store.list_usage(), [])
+
+    async def test_queued_reply_persists_idempotently_and_resolves_retained_source_at_dispatch(self):
+        source = self.runtime.store.add_message('assistant', 'Exact earlier answer ' + 'x' * 15000)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        contexts = []
+
+        async def runner(config, prompt, context, caps):
+            contexts.append(context)
+            if prompt == 'Hold queue':
+                started.set()
+                await release.wait()
+            caps.on_usage(3, 3)
+            return 'Fixture answer'
+
+        self.runtime.runner = runner
+        await self.request('/chat-turns', {'requestId': 'hold', 'message': 'Hold queue'})
+        await started.wait()
+        body = {'requestId': 'reply', 'message': 'Clarify that', 'replyToMessageId': source['id']}
+        status, first = await self.request('/chat-turns', body)
+        self.assertEqual(status, 202)
+        repeated = (await self.request('/chat-turns', body))[1]
+        self.assertEqual(first['userMessageId'], repeated['userMessageId'])
+        self.assertEqual((await self.request('/chat-turns', {**body, 'replyToMessageId': None}))[0], 409)
+        with closing(LocalStore(self.runtime.config.database_path)) as reopened:
+            restored = type(self.runtime.chat_turns)(reopened, ChatSessions(reopened)).get('reply')
+            self.assertEqual(restored['replyToMessageId'], source['id'])
+        release.set()
+        while self.runtime.chat_worker:
+            await asyncio.shield(self.runtime.chat_worker)
+            await asyncio.sleep(0)
+        self.assertIn('EXPLICIT REPLY TARGET', contexts[1])
+        self.assertIn(source['id'], contexts[1])
+        self.assertLessEqual(len(contexts[1]), 12000)
+        self.assertEqual(self.runtime.chat_turns.get('reply')['replyTo']['id'], source['id'])
+        self.runtime.store.db.execute('DELETE FROM messages WHERE id=?', (source['id'],))
+        self.assertIsNone(self.runtime.chat_turns.get('reply')['replyTo'])
+        self.assertEqual(len(contexts), 2)
+
+    async def test_forgotten_queued_target_never_reaches_model(self):
+        source = self.runtime.store.add_message('assistant', 'Forgotten target secret marker')
+        turn = self.runtime.chat_turns.accept('gone', 'legacy', 'Clarify it', source['id'])
+        self.runtime.store.db.execute('DELETE FROM messages WHERE id=?', (source['id'],))
+        calls = []
+
+        async def runner(config, prompt, context, caps):
+            calls.append(context)
+            return 'Unexpected'
+
+        self.runtime.runner = runner
+        await self.runtime.run_chat(turn)
+        self.assertEqual(self.runtime.chat_turns.get('gone')['status'], 'failed')
+        self.assertEqual(calls, [])
+        self.assertIsNone(self.runtime.chat_turns.get('gone')['replyTo'])
+
+
+del RuntimeTests

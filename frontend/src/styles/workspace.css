@@ -307,3 +307,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
   .rail-bottom { padding-top: 8px; gap: 4px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior: auto!important; transition: none!important; } }
+
+.chat-message-search { display: flex; gap: 8px; padding: 8px 20px; flex-wrap: wrap; }
+.chat-message-search label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chat-message-search input { max-width: 100%; min-width: 0; }
+.chat-search-results { max-height: 180px; overflow: auto; padding: 8px 20px; }
+.chat-search-results button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.composer-reply { display: flex; justify-content: space-between; gap: 12px; padding: 8px; overflow-wrap: anywhere; }
+.message[data-highlighted] { outline: 2px solid var(--ws-muted); outline-offset: 3px; }

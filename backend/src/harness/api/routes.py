@@ -27,8 +27,12 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
             if re.fullmatch(r'/memory-documents/[^/]+',route): return JSONResponse(runtime.documents.read(id_))
             if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key)})
+            if re.fullmatch(r'/chat-sessions/[^/]+/search',route):
+                return JSONResponse(runtime.chats.search(id_, query.get('q')))
+            message_match = re.fullmatch(r'/chat-sessions/([^/]+)/messages/([^/]+)', route)
+            if message_match: return JSONResponse(runtime.chats.message(*message_match.groups()))
             if re.fullmatch(r'/chat-sessions/[^/]+/messages',route):
-                page = runtime.chats.messages(id_, query.get('before'))
+                page = runtime.chats.messages(id_, query.get('before'), around=query.get('around'))
                 MessageReactions(runtime.store).attach(page['messages'])
                 page['turns'] = runtime.chat_turns.for_messages([message['id'] for message in page['messages'] if message['role'] == 'user'])
                 if query.get('before') is None:
@@ -127,6 +131,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if reaction_match:
                 if set(body) != {'reaction'}:
                     raise ValueError('Provide exactly one reaction name or null to remove it')
+                runtime.chats.active(reaction_match[1])
                 return JSONResponse(MessageReactions(runtime.store).set_user(*reaction_match.groups(), body['reaction']))
             if route == '/workflow-templates': return JSONResponse(runtime.templates.save(body),201)
             if route == '/mcp': return JSONResponse(await runtime.mcp.save(body), 201)

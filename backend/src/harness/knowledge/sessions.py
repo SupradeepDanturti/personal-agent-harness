@@ -17,7 +17,7 @@ def initialize_sessions(db):
     ''')
     now = int(time.time()*1000)
     db.execute('INSERT OR IGNORE INTO chat_sessions VALUES (?,?,0,?,?)',
-               (DEFAULT_SESSION_ID, 'Earlier conversations', now, now))
+               (DEFAULT_SESSION_ID, 'Main chat', now, now))
 
 
 def _title(value):
@@ -76,9 +76,37 @@ class ChatSessions:
                              (title,int(archived),int(time.time()*1000),identifier))
         return self.get(identifier)
 
-    def messages(self, identifier, before=None, limit=50):
+    def message(self, identifier, message_id):
+        self.get(identifier, include_count=False)
+        if not isinstance(message_id, str) or not 1 <= len(message_id) <= 200:
+            raise ValueError('Invalid reply message ID')
+        row = self.store.db.execute('''SELECT m.* FROM messages m
+            LEFT JOIN chat_message_sessions s ON s.message_id=m.id
+            WHERE m.id=? AND coalesce(s.session_id,?)=?''', (message_id, DEFAULT_SESSION_ID, identifier)).fetchone()
+        if not row: raise ValueError('Conversation message is no longer available')
+        return dict(id=row['id'], sessionId=identifier, role=row['role'], content=row['content'], createdAt=row['created_at'])
+
+    def search(self, identifier, query):
+        self.get(identifier, include_count=False)
+        if not isinstance(query, str) or not query.strip() or len(query) > 1000:
+            raise ValueError('Query must have 1-1000 characters')
+        rows = self.store.db.execute('''SELECT m.id,m.role,m.content,m.created_at FROM messages m
+            LEFT JOIN chat_message_sessions s ON s.message_id=m.id
+            WHERE coalesce(s.session_id,?)=? AND instr(lower(m.content),lower(?))>0
+            ORDER BY m.created_at DESC,m.rowid DESC LIMIT 50''', (DEFAULT_SESSION_ID,identifier,query.strip())).fetchall()
+        return dict(results=[dict(id=r['id'],sessionId=identifier,role=r['role'],excerpt=r['content'][:600],createdAt=r['created_at']) for r in rows], modelCalls=0)
+
+    def messages(self, identifier, before=None, limit=50, around=None):
         session = self.get(identifier); parameters = [DEFAULT_SESSION_ID,identifier]
         condition = ''
+        if around is not None:
+            self.message(identifier, around)
+            newer = self.store.db.execute('''SELECT m.id FROM messages m
+                LEFT JOIN chat_message_sessions s ON s.message_id=m.id
+                WHERE coalesce(s.session_id,?)=? AND (m.created_at,m.rowid)>
+                    (SELECT created_at,rowid FROM messages WHERE id=?)
+                ORDER BY m.created_at,m.rowid LIMIT 26''', (DEFAULT_SESSION_ID,identifier,around)).fetchall()
+            if len(newer) > 25: before = newer[25]['id']
         if before is not None:
             if not isinstance(before,str) or not 1<=len(before)<=200: raise ValueError('Invalid message cursor')
             cursor = self.store.db.execute('''SELECT m.created_at,m.rowid FROM messages m

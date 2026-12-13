@@ -25,6 +25,9 @@ def initialize_chat_turns(db):
         WHERE status='queued' OR (status='cancelled' AND run_id IS NULL);
     ''')
 
+    if 'reply_to_message_id' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
+        db.execute('ALTER TABLE chat_turns ADD COLUMN reply_to_message_id TEXT')
+
 
 class ChatTurns:
     def __init__(self, store, sessions):
@@ -35,7 +38,11 @@ class ChatTurns:
     def _view(self, row):
         if row is None:
             return None
-        return dict(id=row['id'], sessionId=row['session_id'], status=row['status'],
+        reply = None
+        if row['reply_to_message_id']:
+            try: reply = self.sessions.message(row['session_id'], row['reply_to_message_id'])
+            except ValueError: pass
+        return dict(replyToMessageId=row['reply_to_message_id'], replyTo=reply, id=row['id'], sessionId=row['session_id'], status=row['status'],
                     userMessageId=row['user_message_id'], assistantMessageId=row['assistant_message_id'],
                     runId=row['run_id'], error=row['error'],
                     context=json.loads(row['context']) if row['context'] else None,
@@ -72,22 +79,24 @@ class ChatTurns:
         row = self.db.execute('SELECT content FROM messages WHERE id=?', (message_id,)).fetchone()
         return row[0] if row else None
 
-    def accept(self, identifier, session_id, message):
+    def accept(self, identifier, session_id, message, reply_to_message_id=None):
         if not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', identifier):
             raise ValueError('Invalid chat request ID')
 
         def work():
             existing = self.get(identifier)
             if existing:
-                if existing['sessionId'] != session_id or self.message_content(existing['userMessageId']) != message:
+                if (existing['sessionId'] != session_id or self.message_content(existing['userMessageId']) != message
+                        or existing['replyToMessageId'] != reply_to_message_id):
                     raise ValueError('Chat request ID already belongs to another message')
                 return existing
             self.sessions.active(session_id)
+            if reply_to_message_id is not None: self.sessions.message(session_id, reply_to_message_id)
             user_message = self.store.add_message('user', message, run_id=identifier, session_id=session_id)
             now = now_ms()
             self.db.execute('''INSERT INTO chat_turns
-                (id,session_id,status,user_message_id,created_at,updated_at) VALUES (?,?,'queued',?,?,?)''',
-                (identifier, session_id, user_message['id'], now, now))
+                (id,session_id,status,user_message_id,created_at,updated_at,reply_to_message_id) VALUES (?,?,'queued',?,?,?,?)''',
+                (identifier, session_id, user_message['id'], now, now, reply_to_message_id))
             return self.get(identifier)
 
         return self.store._tx(work)

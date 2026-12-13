@@ -77,5 +77,9 @@ class RecallIndex:
         row = self.store.db.execute(f'SELECT * FROM recall_source_{kind} WHERE id=?', (id_,)).fetchone()
         if not row:
             raise ValueError('Retained source not found')
-        return dict(id=row['id'], kind=kind, title=row['title'][:160], content=row['content'][:12000],
+        location = {}
+        if kind == 'message':
+            session = self.store.db.execute('SELECT session_id FROM chat_message_sessions WHERE message_id=?', (id_,)).fetchone()
+            location = dict(sessionId=session[0] if session else 'legacy')
+        return dict(**location, id=row['id'], kind=kind, title=row['title'][:160], content=row['content'][:12000],
                     createdAt=int(row['created_at']), truncated=len(row['content']) > 12000)
