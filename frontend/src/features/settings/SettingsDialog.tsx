@@ -38,7 +38,7 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
   const charged = summary.chargedTokens;
   const limit = budget.dailyTokenLimit;
   const percentage = typeof charged === "number" && typeof limit === "number" && limit > 0 ? Math.min(100, Math.max(0, charged / limit * 100)) : undefined;
-  const repo = "https://github.com/Tenacious-3/personal-agent-harness";
+  const repo = "https://github.com/SupradeepDanturti/personal-agent-harness";
   return <div className="settings-shell">
     <aside className="settings-sidebar">
       <h2 id="settings-title" className="settings-title">Settings</h2>
@@ -110,6 +110,7 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
         </section>}
         {section === "Help & support" && <section className="settings-section">
           <p className="settings-muted">Documentation and support for your personal harness.</p>
+          <p>In chat, press Alt + / or choose the slash button to see commands and keyboard shortcuts.</p>
           <a className="settings-data-link" href={`${repo}#readme`} target="_blank" rel="noopener noreferrer">Read the setup guide <span aria-hidden="true">↗</span></a>
           <a className="settings-data-link" href={`${repo}/blob/main/docs/PLAN.md`} target="_blank" rel="noopener noreferrer">Explore the project plan <span aria-hidden="true">↗</span></a>
           <a className="settings-data-link" href={`${repo}/issues`} target="_blank" rel="noopener noreferrer">Report an issue <span aria-hidden="true">↗</span></a>

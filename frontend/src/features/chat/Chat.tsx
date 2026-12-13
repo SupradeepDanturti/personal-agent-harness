@@ -7,6 +7,8 @@ import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
 import { MessageReactions } from "./MessageReactions";
+import { Dictation } from "./Dictation";
+import { Commands } from "./Commands";
 
 const markdownPlugins = [remarkGfm];
 const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
@@ -87,6 +89,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const panel = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const chatSearch = useRef<HTMLInputElement>(null);
+  const messageSearch = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const end = useRef<HTMLDivElement>(null);
@@ -452,7 +455,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
             .then((data) => { if (version === searchVersion.current) setSearchResults(list(data, "results")); })
             .catch((cause: unknown) => { if (version === searchVersion.current) setError(cause instanceof Error ? cause.message : String(cause)); })
             .finally(() => { if (version === searchVersion.current) setSearchBusy(false); });
-        }}><label>Search in this chat<input aria-label="Search in this chat" value={messageQuery} maxLength={1000} onChange={(event) => setMessageQuery(event.target.value)} /></label><button disabled={searchBusy || !messageQuery.trim()}>Find messages</button></form>}
+        }}><label>Search in this chat<input ref={messageSearch} aria-label="Search in this chat" value={messageQuery} maxLength={1000} onChange={(event) => setMessageQuery(event.target.value)} /></label><button disabled={searchBusy || !messageQuery.trim()}>Find messages</button></form>}
         {searchResults && <div className="chat-search-results" aria-label="Message search results"><p>{searchResults.length} matching messages</p>{searchResults.map((result) => <button type="button" key={txt(result.id)} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(result.id))}>{txt(result.role)}: {txt(result.excerpt)}</button>)}</div>}
         {messageId && <button type="button" onClick={() => onSelect(selected === "legacy" ? undefined : selected)}>Return to latest messages</button>}
         <div className="conversation" ref={conversation} onScroll={() => { const element = conversation.current; if (element) scrollToEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }} role="log" aria-label="Conversation" aria-live="polite">
@@ -507,6 +510,10 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
             <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || readOnly || unresolvedTarget} rows={2} maxLength={12000} placeholder={readOnly ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
             <div className="composer-footer"><span>{model}<span className="composer-shortcut"> · Shift + Enter for a new line</span></span>
+              <Commands disabled={disabled} focus={() => composer.current?.focus()}
+                findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
+                findMessage={() => messageSearch.current?.focus()} />
+              <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
               {input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => { editDraft(); replyDraft.write(); }} />}
               {runningTurn && <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={() => cancelTurn(runningTurn)} />}
               <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send} />

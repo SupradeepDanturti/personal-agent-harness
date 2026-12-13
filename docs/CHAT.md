@@ -9,3 +9,16 @@ Search chats filters titles, including the Main chat alias. Search in this chat 
 Reply selects a retained message from either participant. Its ID is stored with the conversation draft and durable turn. Dismiss quote preserves typed text. The server validates the conversation on acceptance and resolves retained content again at dispatch. Cross-conversation references are rejected. If a queued source is removed, the turn fails before model dispatch; persisted previews never contain a copy of removed content. Reply references do not authorize actions.
 
 The authenticated API accepts `replyToMessageId` on `POST /api/chat-turns`. Turn reads expose that ID and a current `replyTo` object, or null for unavailable sources. Scoped reads use `GET /api/chat-sessions/{sessionId}/messages/{messageId}`. Body search uses `GET /api/chat-sessions/{sessionId}/search?q=...`; bounded navigation uses `GET /api/chat-sessions/{sessionId}/messages?around={messageId}`. The Chat route stores a target message ID in its `kind` parameter.
+
+## Commands and dictation
+
+Use the slash button or Alt + / in chat to find commands. A plain slash in
+the composer stays in the draft. Press Alt + Shift with M for the composer,
+J to find a chat, F to search the open chat or S to open settings. Escape
+dismisses the picker. All commands have clickable alternatives.
+
+The microphone opens a disclosure before recording. Start dictation relies on
+the browser's speech recognition service, which may process audio remotely.
+Review and edit the transcript before inserting it at the current selection.
+The app stores no audio. Sending remains a separate action. Browser support,
+microphone permissions and network availability may limit recognition.

@@ -94,24 +94,8 @@ This verifies application wiring, not live model reasoning or real account acces
 All changes go through a non-main branch and a pull request. Never commit or push
 directly to `main`. GitHub settings, rather than a local Git hook, enforce this.
 
-An active ruleset and classic branch protection target `main`:
-
-1. **main — required PR and CI**: requires a pull request, resolved conversations,
-   an up-to-date branch and successful GitHub Actions `frontend` and `backend`
-   checks. Blocks deletion and force pushes. Its bypass list is empty.
-2. **Classic branch protection for main**: restricts branch updates to the user
-   `SupradeepDanturti` and requires one review, code-owner review and dismissal
-   of stale approvals. Its approval exemption names only `SupradeepDanturti`;
-   no teams or apps are exempt. These restrictions also apply to administrators.
-   The former **main — Supradeep controls merges** ruleset is disabled to avoid
-   imposing an additional approval requirement that cannot exempt an individual.
-
-Only Supradeep can perform the final PR merge without another person's approval.
-The independent first rule still prevents
-direct pushes and CI bypass by the owner. Other contributors cannot merge on
-their own, even after an approval. The CODEOWNERS file assigns every path to
-`@SupradeepDanturti` once this PR is merged into the base branch.
-
-Repository administrators can edit rulesets; these settings cannot prevent the
-repository owner from deliberately changing the policy later. No PR is merged
-as part of this validation work.
+The main branch ruleset requires an up-to-date pull request, resolved review
+conversations and successful GitHub Actions `frontend` and `backend` checks.
+It blocks deletion and force pushes and has no bypass actors. GitHub does
+not require an approving review. A maintainer with merge permission can merge
+once these conditions pass.

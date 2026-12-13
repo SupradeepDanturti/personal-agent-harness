@@ -49,6 +49,9 @@ jobs:
       - name: Exercise resumable conversations and reusable teams
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_sessions_acceptance
+      - name: Exercise chat commands, dictation and references
+        working-directory: .
+        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance
       - name: Exercise authentication and workspace settings
         working-directory: .
         run: |

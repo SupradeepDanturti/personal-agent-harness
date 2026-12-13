@@ -3,6 +3,7 @@ import { type Api, type Item } from "../api/client";
 import { Icon } from "../components/Icon";
 import { CompanionPanel } from "../features/activity/CompanionPanel";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { ChatActions } from "../features/chat/Commands";
 import { descriptions, navigationGroups, type Navigate, type View } from "./navigation";
 
 const primary: {view:View;icon:string}[] = [
@@ -98,7 +99,7 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
       <div className={`workspace-stage ${view==="Chat"&&panelOpen?"with-companion":""}`}>
         <div className="workspace-route">
           {view==="Chat"&&<div className="workspace-chat-actions"><span className="runtime-chip"><span/>Local workspace</span><button aria-label={panelOpen?"Hide activity panel":"Show activity panel"} title="Assistant activity" onClick={()=>setPanelOpen(!panelOpen)}><Icon name="panel" size={19}/></button></div>}
-          {children}
+          <ChatActions.Provider value={{ settings: () => setSettingsOpen(true), navigate }}>{children}</ChatActions.Provider>
         </div>
         {view==="Chat"&&panelOpen&&<CompanionPanel api={api} runtime={runtime} onNavigate={navigate} onClose={()=>setPanelOpen(false)}/>}
       </div>
