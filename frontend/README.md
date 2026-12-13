@@ -37,6 +37,15 @@ again to remove it. When the assistant reacts, that emoji is its entire reply.
 The next queued message proceeds normally. Reactions stay with the message and provide conversational
 feedback. Use the approval card to approve an action.
 
+Start a message or sentence with “Deep research on …” or “Research this in
+depth” to start a background workflow. It runs two researchers, a verifier
+and a writer. The researchers and verifier can search the public web. The
+writer uses their results. Each stage uses the configured model budget.
+The chat stays available while the team works. Open **View research workflow**
+to see progress, cancel, or retry failed stages. Once the team finishes, use
+**Download Markdown report** in chat or Workflows. The same file is in the
+workspace's `reports` folder.
+
 ```text
 src/
   app/          App shell, navigation and session wiring

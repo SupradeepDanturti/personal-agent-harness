@@ -175,7 +175,7 @@ class LocalStore:
             self.db.execute('UPDATE chat_sessions SET updated_at=? WHERE id=?',(m['createdAt'],session_id))
             return m
         return self._tx(work)
-    def list_messages(self,limit=100,session_id=None,*,for_agent=False):
+    def list_messages(self,limit=100,session_id=None,*,for_agent=False,before_message=None):
         params=[]; conditions=[]
         joins='LEFT JOIN chat_message_sessions s ON s.message_id=m.id'
         order='m.created_at DESC,m.rowid DESC'
@@ -187,6 +187,10 @@ class LocalStore:
             if session_id is not None:
                 joins+=' LEFT JOIN chat_turns t ON t.assistant_message_id=m.id LEFT JOIN messages sent ON sent.id=t.user_message_id'
                 order='coalesce(sent.rowid,m.rowid) DESC,m.rowid DESC'
+        if before_message is not None:
+            position='coalesce(sent.rowid,m.rowid)' if for_agent and session_id is not None else 'm.rowid'
+            conditions.append(f'{position} < (SELECT rowid FROM messages WHERE id=?)')
+            params.append(before_message)
         where='WHERE '+' AND '.join(conditions) if conditions else ''
         rows=self._rows(f'SELECT m.* FROM messages m {joins} {where} ORDER BY {order} LIMIT ?',*params,max(1,min(1000,limit)))
         return [dict(id=r['id'],role=r['role'],content=r['content'],runId=r['run_id'],createdAt=r['created_at']) for r in reversed(rows)]

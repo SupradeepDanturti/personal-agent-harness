@@ -36,6 +36,38 @@ def temporary_workspace():
 
 
 class SessionUIAcceptance(unittest.TestCase):
+    def test_chat_research_report_survives_reload_and_downloads(self):
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', database_dir=root / 'sqlite', port=0,
+                            token=TOKEN, encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={'width': 390, 'height': 844})
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    composer = page.get_by_label('Message your assistant')
+                    composer.fill('Deep research on public parks with examples')
+                    composer.press('Enter')
+                    link = page.get_by_role('link', name='View research workflow')
+                    expect(link).to_be_visible()
+                    expect(composer).to_be_enabled()
+                    page.reload()
+                    download = page.get_by_role('button', name='Download Markdown report')
+                    expect(download).to_be_visible(timeout=20000)
+                    with page.expect_download() as started:
+                        download.click()
+                    self.assertTrue(started.value.suggested_filename.endswith('.md'))
+                    self.assertEqual(started.value.path().read_text(), 'Synthetic local acceptance result')
+                    link.click()
+                    expect(page.get_by_role('heading', name='Workflows', exact=True)).to_be_visible()
+                    expect(download).to_be_visible()
+                finally:
+                    browser.close()
+
     def test_chat_and_artifact_drafts_survive_navigation_and_refresh(self):
         with temporary_workspace() as folder:
             root = Path(folder)

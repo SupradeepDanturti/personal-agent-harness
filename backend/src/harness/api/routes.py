@@ -37,6 +37,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/chat-sessions/[^/]+/messages',route):
                 page = runtime.chats.messages(id_, query.get('before'), around=query.get('around'))
                 MessageReactions(runtime.store).attach(page['messages'])
+                runtime.research.attach(page['messages'])
                 page['turns'] = runtime.chat_turns.for_messages([message['id'] for message in page['messages'] if message['role'] == 'user'])
                 if query.get('before') is None:
                     page['latestTurn'] = runtime.chat_turns.latest(id_)

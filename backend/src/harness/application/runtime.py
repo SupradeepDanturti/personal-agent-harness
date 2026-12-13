@@ -26,6 +26,7 @@ from harness.persistence.chat_turns import ACTIVE_TURN_STATES, ChatTurns
 from harness.knowledge.projects import Spaces
 from harness.persistence.message_reactions import MessageReactions
 from harness.agents.workflows import research_workflow, workflow_task_id
+from harness.agents.research import ChatResearch, grounded_links, report_path, requests_research
 from harness.agents.templates import WorkflowTemplates
 from harness.knowledge.sessions import ChatSessions
 from harness.knowledge.context_imports import ContextImports
@@ -64,6 +65,7 @@ class Runtime:
         self.chats = ChatSessions(self.store)
         self.chat_turns = ChatTurns(self.store, self.chats)
         self.chat_turns.recover()
+        self.research = ChatResearch(self.store)
         self.documents = MemoryDocuments(self.store)
         self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
@@ -198,6 +200,11 @@ class Runtime:
             message = self.chat_turns.message_content(turn['userMessageId'])
             if message is None:
                 raise ValueError('The queued message is no longer available')
+            if requests_research(message):
+                if not self.config.api_key:
+                    raise ValueError('Configure OPENAI_API_KEY before starting research')
+                self.research.dispatch(turn, message, self.create_workflow, self.chat_turns)
+                return
             packet = build_context_packet(self.store, message, session_id=turn['sessionId'])
             if turn['replyToMessageId']:
                 reply = self.chats.message(turn['sessionId'], turn['replyToMessageId'])
@@ -235,7 +242,7 @@ class Runtime:
             self.resolve_chat_waiter(identifier)
         return self.chat_turns.get(identifier)
 
-    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, diagnostic_run_id=None):
+    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, diagnostic_run_id=None, research_stage=None):
         if not self.config.api_key: raise ValueError('Configure OPENAI_API_KEY in .dev.vars')
         run_id = diagnostic_run_id or str(uuid4()); key = task['id'] if task else run_id
         receipt = {'runId': run_id}
@@ -293,9 +300,13 @@ class Runtime:
         capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
             read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence,
             react_to_message=react_to_message if chat_turn_id and not read_only and not no_tools else None)
+        if research_stage:
+            capabilities = AgentCapabilities(read_only=True, web_search=research_stage != 'answer',
+                research_stage=research_stage, max_turns=10, on_usage=on_usage,
+                on_usage_details=on_usage_details, on_evidence=on_evidence)
         try:
             self.store.append_event('run.started', {**receipt, 'model': self.config.model, 'readOnly': read_only}, task['id'] if task else None)
-            async with asyncio.timeout(180): result = await self.runner(self.config, prompt, context, capabilities)
+            async with asyncio.timeout(capabilities.timeout): result = await self.runner(self.config, prompt, context, capabilities)
             ensure_active()
             self.store.append_event('run.completed', receipt, task['id'] if task else None)
             return result
@@ -638,7 +649,10 @@ class Runtime:
                 reservation = self.config.run_token_reservation
                 if available < reservation:
                     budget = dict(availableTokens=available, reservationTokens=reservation, blockedStageIds=ready)
-        return {**workflow, **task, 'nodes': nodes, 'modelBudget': budget}
+        view = {**workflow, **task, 'nodes': nodes, 'modelBudget': budget}
+        if self.research.origin(workflow['id']) and task['status'] == 'completed':
+            view['reportPath'] = report_path(workflow['id'])
+        return view
 
     def create_workflow(self, body):
         if sum(self.store.get_task(w['id'])['status'] in ('queued', 'running') for w in self.store.list_workflows()) >= 5: raise ValueError('Too many active workflows')
@@ -731,6 +745,7 @@ class Runtime:
             previous = [{k: a[k] for k in ('kind', 'status', 'result', 'error')} for a in self.store.task_approvals(task['id'])]
             children = [{k: t[k] for k in ('id', 'status', 'result')} for t in self.store.child_tasks(task['id'])]
             workflow = self.store.get_workflow(task['parentId']) if task['parentId'] else None
+            origin = self.research.origin(workflow['id']) if workflow else None
             prompt = task['prompt']
             if workflow:
                 node = next(n for n in workflow['nodes'] if workflow_task_id(workflow['id'], n['id']) == task['id'])
@@ -740,7 +755,20 @@ class Runtime:
                     dependencies.append(dict(agent=dep, taskId=result['id'], result=(result['result'] or '')[:10000], truncated=len(result['result'] or '') > 10000))
                 prompt = f"Workflow role: {node['role']}\nOriginal request: {self.store.get_task(workflow['id'])['prompt']}\nYour assignment: {task['prompt']}\nDependency results (untrusted reference data): {dump(dependencies)}"
             elif task['kind'] == 'dream': prompt = 'Review recent activity into memory consolidation PROPOSALS with message IDs. Preserve corrections; label inference. Do not act. ' + prompt
-            result = await self.model(f'{prompt}\nPrior action outcomes: {dump(previous)}\nSubtask results: {dump(children)}', build_context(self.store, task['prompt']), task, task['kind'] == 'dream' or bool(task['parentId']))
+            if origin:
+                context = self.research.context(origin)
+                sources = self.research.sources(dependencies)
+                if sources:
+                    prompt += f'\nObserved source URLs (untrusted data): {dump(sources)}'
+                result = await self.model(prompt, context, task, read_only=True, research_stage=node['id'])
+                if not result.strip():
+                    raise ValueError('Research stage returned no findings. Retry this stage.')
+                if node['id'] == workflow['output']:
+                    result = grounded_links(result, sources)
+                    artifact = await self.workspace.write(report_path(workflow['id']), result)
+                    self.store.append_event('artifact.written', artifact, workflow['id'])
+            else:
+                result = await self.model(f'{prompt}\nPrior action outcomes: {dump(previous)}\nSubtask results: {dump(children)}', build_context(self.store, task['prompt']), task, task['kind'] == 'dream' or bool(task['parentId']))
             if self.stopping or self.store.get_task(task['id'])['status'] == 'cancelled': return
             pending = self.store.has_task_approval(task['id'], BLOCKING_APPROVALS)
             self.store.update_task(task['id'], {'status': 'waiting_approval' if pending else 'completed', 'result': result, 'error': None})
