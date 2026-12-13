@@ -99,3 +99,25 @@ class GoalEditTests(OfflineAsyncCase):
         status, body = await self.request(f"/goals/{goal['id']}", {'steps': steps}, 'PATCH')
         self.assertEqual(status, 400)
         self.assertEqual(body['error'], 'Invalid goal steps.0.status: unsupported value')
+
+    async def test_title_and_steps_are_saved_together_or_not_at_all(self):
+        goal = self.make_goal()
+        step = {'id': 'one', 'title': 'Book the venue', 'status': 'pending'}
+        await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'],
+                                             'title': 'Plan the kite festival', 'steps': [step]})
+        saved = self.saved(goal)
+        self.assertEqual((saved['title'], saved['steps']), ('Plan the kite festival', [step]))
+        for title, steps in (('  ', []), ('Another title', [{'id': 'two'}])):
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError, 'Invalid goal'):
+                await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'],
+                                                     'title': title, 'steps': steps})
+        self.assertEqual(self.saved(goal), saved)
+
+    async def test_only_the_owner_route_can_complete_a_step_without_evidence(self):
+        goal = self.make_goal()
+        steps = [{'id': 'one', 'title': 'Book the venue', 'status': 'completed'}]
+        with self.assertRaisesRegex(ValueError, 'evidence'):
+            await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': steps})
+        status, _ = await self.request(f"/goals/{goal['id']}", {'steps': steps}, 'PATCH')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.saved(goal)['steps'], steps)
