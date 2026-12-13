@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+
+from httpx import AsyncClient
 from dataclasses import is_dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -56,9 +58,10 @@ async def run_assistant(config: Any, prompt: str, context: str,
                         capabilities: AgentCapabilities | None = None, *,
                         client_options: dict[str, Any] | None = None) -> str:
     """Run one bounded gpt-6-luna agent call and return its text output."""
-    if getattr(config, "model", None) != "gpt-6-luna":
+    proxy = getattr(config, "model", "").startswith("litellm:")
+    if not proxy and getattr(config, "model", None) != "gpt-6-luna":
         raise ValueError("This assistant only supports gpt-6-luna.")
-    if not getattr(config, "api_key", None):
+    if not proxy and not getattr(config, "api_key", None):
         raise ValueError("Configure OPENAI_API_KEY.")
     caps = capabilities or AgentCapabilities()
 
@@ -72,8 +75,18 @@ async def run_assistant(config: Any, prompt: str, context: str,
         raise RuntimeError("Install the OpenAI Agents SDK and OpenAI Python client.") from exc
 
     set_tracing_disabled(True)
-    client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
-    provider = OpenAIProvider(openai_client=client, use_responses=True)
+    if proxy:
+        from dataclasses import replace
+        from harness.integrations.models import proxy_url, selected_config
+        selected_config(config, config.model)
+        if caps.research_stage:
+            raise ValueError('Research requires native hosted web search, which is unavailable for LiteLLM models')
+        caps = replace(caps, web_search=False)
+        client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
+                             http_client=AsyncClient(trust_env=False, follow_redirects=False))
+    else:
+        client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
+    provider = OpenAIProvider(openai_client=client, use_responses=not proxy)
 
     tools = _build_tools(caps, function_tool, WebSearchTool)
 
@@ -126,7 +139,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
     if caps.research_stage:
         settings = ModelSettings(max_tokens=8000 if caps.research_stage == 'answer' else 6000,
                                  response_include=['web_search_call.action.sources'] if caps.web_search else None)
-    agent = Agent(name="Personal assistant", model="gpt-6-luna", instructions=instructions,
+    agent = Agent(name="Personal assistant", model=config.model[8:] if proxy else "gpt-6-luna", instructions=instructions,
                   tools=tools, model_settings=settings,
                   tool_use_behavior=finish_on_reaction if caps.react_to_message else "run_llm_again")
     try:
@@ -155,5 +168,9 @@ async def run_assistant(config: Any, prompt: str, context: str,
             if not isinstance(output, str) or not output.strip():
                 raise ValueError('Research stage returned no text. Retry this stage.')
         return output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, default=str)
+    except Exception:
+        if proxy:
+            raise ValueError('LiteLLM model request failed. Check model availability and tool support.') from None
+        raise
     finally:
         await client.close()

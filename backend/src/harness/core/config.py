@@ -15,6 +15,8 @@ class Config:
     token: str = ''
     api_key: str = ''
     model: str = 'gpt-6-luna'
+    litellm_base_url: str = ''
+    litellm_api_key: str = ''
     google_client_id: str = ''
     google_client_secret: str = ''
     encryption_secret: str = ''
@@ -90,6 +92,7 @@ def load_config(root: Path | str | None = None) -> Config:
                   root=root, data_dir=(root / get('ASSISTANT_DATA_DIR', '.assistant')).resolve(), port=port,
                   database_dir=(root / get('ASSISTANT_DATABASE_DIR')).resolve() if get('ASSISTANT_DATABASE_DIR') else None,
                   token=get('HARNESS_TOKEN'), api_key=get('OPENAI_API_KEY'),
+                  litellm_base_url=get('LITELLM_BASE_URL'), litellm_api_key=get('LITELLM_API_KEY'),
                   google_client_id=get('GOOGLE_CLIENT_ID'), google_client_secret=get('GOOGLE_CLIENT_SECRET'),
                   encryption_secret=get('CREDENTIAL_KEY', get('HARNESS_TOKEN')),
                   browser_executable=get('BROWSER_EXECUTABLE_PATH') or None, browser_channel=get('BROWSER_CHANNEL') or None,
