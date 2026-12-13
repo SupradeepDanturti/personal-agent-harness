@@ -22,8 +22,20 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [report,setReport]=useState("");
   const previousFocus=useRef<HTMLElement | null>(null);
-  useEffect(()=>{setReport("");},[view, window.location.hash]);
-  const closeReport=()=>{setReport("");previousFocus.current?.focus();};
+  useEffect(()=>{
+    const id = new URLSearchParams(window.location.hash.split("?")[1]).get("report");
+    setReport((view==="Chat" || view==="Workflows") && id && /^workflow-[a-f0-9-]{36}$/.test(id) ? "reports/" + id + ".md" : "");
+  },[view, window.location.hash]);
+  const closeReport=()=>{
+    const [route, query] = window.location.hash.split("?");
+    const params = new URLSearchParams(query);
+    if (params.has("report")) {
+      params.delete("report");
+      window.history.replaceState(window.history.state, "", route + (params.size ? "?" + params : ""));
+    }
+    setReport("");
+    previousFocus.current?.focus();
+  };
   const [moreOpen,setMoreOpen]=useState(false);
   const [pagesOpen,setPagesOpen]=useState(false);
   const [pageQuery,setPageQuery]=useState("");
@@ -104,7 +116,14 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
       <div className={`workspace-stage ${report?"with-artifact":view==="Chat"&&panelOpen?"with-companion":""}`}>
         <div className="workspace-route">
           {view==="Chat"&&<div className="workspace-chat-actions"><span className="runtime-chip"><span/>Local workspace</span><button aria-label={panelOpen?"Hide activity panel":"Show activity panel"} title="Assistant activity" onClick={()=>setPanelOpen(!panelOpen)}><Icon name="panel" size={19}/></button></div>}
-          <OpenReport.Provider value={path=>{previousFocus.current=document.activeElement as HTMLElement;setReport(path);}}>
+          <OpenReport.Provider value={path=>{
+            previousFocus.current=document.activeElement as HTMLElement;
+            const [route, query] = window.location.hash.split("?");
+            const params = new URLSearchParams(query);
+            params.set("report", path.slice("reports/".length, -3));
+            window.history.replaceState(window.history.state, "", (route || "#/chat") + "?" + params);
+            setReport(path);
+          }}>
             <ChatActions.Provider value={{ settings: () => setSettingsOpen(true), navigate }}>{children}</ChatActions.Provider>
           </OpenReport.Provider>
         </div>

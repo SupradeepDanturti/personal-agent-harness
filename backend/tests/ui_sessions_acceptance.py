@@ -69,6 +69,9 @@ class SessionUIAcceptance(unittest.TestCase):
                     expect(artifact).to_contain_text('Synthetic local acceptance result')
                     self.assertGreater(artifact.bounding_box()['x'], composer.bounding_box()['x'] + composer.bounding_box()['width'])
                     expect(composer).to_have_value('Keep my draft')
+                    page.reload()
+                    expect(artifact).to_contain_text('Synthetic local acceptance result')
+                    expect(composer).to_have_value('Keep my draft')
                     page.get_by_role('button', name='Close artifact').click()
                     with page.expect_download() as started:
                         download.click()

@@ -50,7 +50,7 @@ export function useChatAttachments(api: Api, sessionId: string, refreshKey: unkn
     setBusy(true);
     setError("");
     const requestId = crypto.randomUUID();
-    let uploaded = false;
+    let pendingUpload = false;
     try {
       let body: Item;
       if (typeof source === "string") body = { path: source, requestId };
@@ -64,6 +64,7 @@ export function useChatAttachments(api: Api, sessionId: string, refreshKey: unkn
       }
       if (version !== generation.current) return;
       let result: Item;
+      pendingUpload = true;
       try { result = await api(path, body); }
       catch (cause) {
         if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) throw cause;
@@ -71,7 +72,7 @@ export function useChatAttachments(api: Api, sessionId: string, refreshKey: unkn
         if (!recovered) throw new Error("Could not confirm the attachment upload. Select the file again to retry.");
         result = recovered;
       }
-      uploaded = true;
+      pendingUpload = false;
       if (version !== generation.current) {
         await api(`${path}/${requestId}`, undefined, "DELETE").catch(() => {});
         return;
@@ -83,7 +84,7 @@ export function useChatAttachments(api: Api, sessionId: string, refreshKey: unkn
       write([...ids, txt(result.id)]);
     } catch (cause) {
       if (version === generation.current) setError(cause instanceof Error ? cause.message : "Couldn't attach this file.");
-      if (!uploaded) await api(`${path}/${requestId}`, undefined, "DELETE").catch(() => {});
+      if (pendingUpload) await api(`${path}/${requestId}`, undefined, "DELETE").catch(() => {});
     } finally {
       if (version === generation.current) { lock.current = false; setBusy(false); }
     }

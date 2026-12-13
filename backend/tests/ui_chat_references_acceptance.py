@@ -150,7 +150,7 @@ class ChatReferencesUIAcceptance(unittest.TestCase):
                     button('Show chats').click()
                     page.set_viewport_size({'width': 1440, 'height': 950})
                     expect(page.get_by_label('Search chats', exact=True)).to_be_visible()
-                    self.assertFalse(page.locator('.chat-panel').evaluate('(element) => element.inert'))
+                    expect(page.locator('.chat-panel')).to_have_js_property('inert', False)
                     selector.select_option('legacy')
                     button('Load older messages').click()
                     expect(log.locator('article')).to_have_count(100)
@@ -183,4 +183,3 @@ class ChatReferencesUIAcceptance(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
-

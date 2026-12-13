@@ -61,6 +61,7 @@ class ChatAttachmentsUIAcceptance(unittest.TestCase):
                         return page.get_by_role('button', name=name, exact=True)
 
                     def choose(name, content):
+                        expect(button('Attach file')).to_be_enabled()
                         page.locator('.composer input[type=file]').set_input_files({'name': name, 'mimeType': 'text/plain', 'buffer': content})
 
                     expect(composer).to_be_enabled()

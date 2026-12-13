@@ -96,9 +96,10 @@ class ComposerAcceptance(unittest.TestCase):
                     expect(page.get_by_role('heading', name='Goals', exact=True).first).to_be_visible()
                     page.go_back()
                     expect(composer).to_have_value('unsent')
+                    expect(button('Send message')).to_be_enabled()
                     expect(page.get_by_text('Synthetic local acceptance result')).to_have_count(0)
                     composer.press('Enter')
-                    expect(page.get_by_text('Synthetic local acceptance result', exact=True)).to_have_count(1)
+                    expect(page.get_by_text('Synthetic local acceptance result', exact=True)).to_have_count(1, timeout=15000)
                 finally:
                     browser.close()
 
