@@ -7,7 +7,7 @@ import sys
 def is_private(filename):
     path = PurePosixPath(filename)
     for part in path.parts:
-        if part in {".assistant", ".venv", "node_modules"}:
+        if part in {".assistant", ".venv", "node_modules", ".model-gateway", ".model-gateway.env"}:
             return True
         if part == ".dev.vars" or (part.startswith(".dev.vars.") and part != ".dev.vars.example"):
             return True

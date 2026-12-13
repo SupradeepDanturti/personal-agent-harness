@@ -25,3 +25,6 @@ __pycache__/
 /python-runtime-*/
 /tmp*/
 /backend/tests/tmp*/
+
+/.model-gateway/
+/.model-gateway.env
