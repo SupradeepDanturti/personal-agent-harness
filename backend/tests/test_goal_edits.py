@@ -1,5 +1,6 @@
 """Goal title and description edits (issue #49)."""
 # Import the module, not the class, so unittest does not run its tests again here.
+from harness.application.runtime import Runtime
 from tests import test_runtime
 from tests.offline_loop import OfflineAsyncCase
 
@@ -61,3 +62,26 @@ class GoalEditTests(OfflineAsyncCase):
         with self.assertRaisesRegex(ValueError, 'evidence'):
             await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': steps})
         self.assertEqual(self.saved(goal)['steps'], [])
+
+    async def restart(self):
+        # Close the app and open it again on the same database file.
+        await self.runtime.close()
+        self.runtime = Runtime(self.config, browser=self.browser, google=self.google, runner=self.runner)
+
+    async def test_single_field_edits_survive_restart(self):
+        for field, value in (('title', 'Plan the kite festival'), ('description', 'Confirm the venue')):
+            with self.subTest(field=field):
+                goal = self.make_goal()
+                await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], field: value})
+                await self.restart()
+                saved = self.saved(goal)
+                self.assertEqual(saved[field], value)
+                other = 'description' if field == 'title' else 'title'
+                self.assertEqual(saved[other], goal[other])
+
+    async def test_missing_goal_is_an_explicit_failure(self):
+        with self.assertRaisesRegex(ValueError, 'Goal not found'):
+            await self.runtime.operate('goals', {'action': 'update', 'id': 'missing', 'title': 'New'})
+        status, body = await self.request('/goals/missing', {'title': 'New'}, 'PATCH')
+        self.assertGreaterEqual(status, 400)
+        self.assertRegex(body['error'], 'Goal not found')
