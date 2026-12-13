@@ -37,9 +37,9 @@ export function Commands({ focus, findChat, findMessage, disabled }: Props) {
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (disabled || event.isComposing || event.defaultPrevented || event.repeat ||
-          document.querySelector("dialog[open], [aria-modal=true]")) return;
+          document.querySelector("dialog:modal, [aria-modal=true]")) return;
       const target = event.target;
-      if (!(target instanceof HTMLElement) || event.ctrlKey || event.metaKey) return;
+      if (!(target instanceof HTMLElement) || target.closest("dialog") || event.ctrlKey || event.metaKey) return;
       const editing = target.isContentEditable || target.matches("input, textarea, select");
       if (event.key === "/" && !event.shiftKey && (event.altKey || !editing)) {
         event.preventDefault();
