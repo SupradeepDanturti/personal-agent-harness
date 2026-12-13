@@ -3,21 +3,39 @@ import { type Api, type Item } from "../api/client";
 import { Icon } from "../components/Icon";
 import { CompanionPanel } from "../features/activity/CompanionPanel";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { ChatActions } from "../features/chat/Commands";
+import { ArtifactPanel, OpenReport } from "../features/workflows/ResearchReport";
 import { descriptions, navigationGroups, type Navigate, type View } from "./navigation";
 
 const primary: {view:View;icon:string}[] = [
   {view:"Chat",icon:"chat"},{view:"History",icon:"search"},{view:"Memory",icon:"memory"},
-  {view:"Goals",icon:"goals"},{view:"Tasks",icon:"tasks"},{view:"Workflows",icon:"workflows"},
+  {view:"Library",icon:"folder"},{view:"Goals",icon:"goals"},{view:"Tasks",icon:"tasks"},{view:"Workflows",icon:"workflows"},
   {view:"Activity",icon:"activity"},{view:"Connections",icon:"connections"},
 ];
-const secondary: View[] = ["Inbox","Approvals","Schedules","Browser","Files","People","Repairs","Evidence"];
-const pageIcons: Partial<Record<View,string>> = {Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
+const secondary: View[] = ["Feed","Ideas","Inbox","Approvals","Schedules","Browser","Files","People","Repairs","Evidence"];
+const pageIcons: Partial<Record<View,string>> = {Library:"folder",Feed:"inbox",Ideas:"sparkles",Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
 
 export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,onDisconnect,children}: {
   api:Api;runtime:Item;view:View;onNavigate:Navigate;mode:"light"|"dark";
   onModeChange:(mode:"light"|"dark")=>void;onDisconnect:()=>void;children:ReactNode;
 }) {
   const [settingsOpen,setSettingsOpen]=useState(false);
+  const [report,setReport]=useState("");
+  const previousFocus=useRef<HTMLElement | null>(null);
+  useEffect(()=>{
+    const id = new URLSearchParams(window.location.hash.split("?")[1]).get("report");
+    setReport((view==="Chat" || view==="Workflows") && id && /^workflow-[a-f0-9-]{36}$/.test(id) ? "reports/" + id + ".md" : "");
+  },[view, window.location.hash]);
+  const closeReport=()=>{
+    const [route, query] = window.location.hash.split("?");
+    const params = new URLSearchParams(query);
+    if (params.has("report")) {
+      params.delete("report");
+      window.history.replaceState(window.history.state, "", route + (params.size ? "?" + params : ""));
+    }
+    setReport("");
+    previousFocus.current?.focus();
+  };
   const [moreOpen,setMoreOpen]=useState(false);
   const [pagesOpen,setPagesOpen]=useState(false);
   const [pageQuery,setPageQuery]=useState("");
@@ -95,12 +113,22 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
     </>}
     <main className="workspace-main" inert={pagesOpen}>
       {view!=="Chat"&&<header className="workspace-page-heading"><div><button ref={pagesTrigger} className="workspace-pages-toggle" aria-label="Show pages" aria-controls="workspace-pages" aria-expanded={pagesOpen} onClick={()=>setPagesOpen(!pagesOpen)}><Icon name="panel" size={18}/>Pages</button><h1 ref={pageHeading} tabIndex={-1}>{view}</h1><p>{descriptions[view]}</p></div><button className="workspace-back" aria-label="Back to chat" onClick={()=>navigate("Chat")}><Icon name="chat" size={17}/><span>Back to chat</span></button></header>}
-      <div className={`workspace-stage ${view==="Chat"&&panelOpen?"with-companion":""}`}>
+      <div className={`workspace-stage ${report?"with-artifact":view==="Chat"&&panelOpen?"with-companion":""}`}>
         <div className="workspace-route">
           {view==="Chat"&&<div className="workspace-chat-actions"><span className="runtime-chip"><span/>Local workspace</span><button aria-label={panelOpen?"Hide activity panel":"Show activity panel"} title="Assistant activity" onClick={()=>setPanelOpen(!panelOpen)}><Icon name="panel" size={19}/></button></div>}
-          {children}
+          <OpenReport.Provider value={path=>{
+            previousFocus.current=document.activeElement as HTMLElement;
+            const [route, query] = window.location.hash.split("?");
+            const params = new URLSearchParams(query);
+            params.set("report", path.slice("reports/".length, -3));
+            window.history.replaceState(window.history.state, "", (route || "#/chat") + "?" + params);
+            setReport(path);
+          }}>
+            <ChatActions.Provider value={{ settings: () => setSettingsOpen(true), navigate }}>{children}</ChatActions.Provider>
+          </OpenReport.Provider>
         </div>
-        {view==="Chat"&&panelOpen&&<CompanionPanel api={api} runtime={runtime} onNavigate={navigate} onClose={()=>setPanelOpen(false)}/>}
+        {report ? <ArtifactPanel key={report} api={api} path={report} close={closeReport}/> :
+          view==="Chat"&&panelOpen&&<CompanionPanel api={api} runtime={runtime} onNavigate={navigate} onClose={()=>setPanelOpen(false)}/>}
       </div>
     </main>
     <SettingsDialog api={api} open={settingsOpen} onClose={()=>setSettingsOpen(false)} mode={mode} onModeChange={onModeChange} onNavigate={navigate} onDisconnect={onDisconnect}/>

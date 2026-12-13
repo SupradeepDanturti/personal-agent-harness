@@ -3,6 +3,7 @@ import type { Api } from "../../api/client";
 import type { Navigate } from "../../app/navigation";
 import { useResource } from "../../hooks/useResource";
 import { obj, txt } from "../../lib/format";
+import { ReadableExport } from "../discovery/ReadableExport";
 import { Connections } from "../connections/Connections";
 
 const sections = ["General", "Connectors", "Permissions", "Data controls", "Help & support"] as const;
@@ -38,7 +39,7 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
   const charged = summary.chargedTokens;
   const limit = budget.dailyTokenLimit;
   const percentage = typeof charged === "number" && typeof limit === "number" && limit > 0 ? Math.min(100, Math.max(0, charged / limit * 100)) : undefined;
-  const repo = "https://github.com/Tenacious-3/personal-agent-harness";
+  const repo = "https://github.com/SupradeepDanturti/personal-agent-harness";
   return <div className="settings-shell">
     <aside className="settings-sidebar">
       <h2 id="settings-title" className="settings-title">Settings</h2>
@@ -106,10 +107,12 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
         </section>}
         {section === "Data controls" && <section className="settings-section">
           <p className="settings-muted">Review the context and files kept in your workspace.</p>
+          <ReadableExport api={api} />
           {([ ["Memory", "Review saved facts, preferences and their sources."], ["History", "Search conversations and previous work."], ["Files", "Browse workspace files and generated artifacts."] ] as const).map(([view, description]) => <button type="button" className="settings-data-link" key={view} onClick={() => navigate(view)}><span><strong>{view}</strong><span>{description}</span></span><span aria-hidden="true">↗</span></button>)}
         </section>}
         {section === "Help & support" && <section className="settings-section">
           <p className="settings-muted">Documentation and support for your personal harness.</p>
+          <p>In chat, press Alt + / or choose the slash button to see commands and keyboard shortcuts.</p>
           <a className="settings-data-link" href={`${repo}#readme`} target="_blank" rel="noopener noreferrer">Read the setup guide <span aria-hidden="true">↗</span></a>
           <a className="settings-data-link" href={`${repo}/blob/main/docs/PLAN.md`} target="_blank" rel="noopener noreferrer">Explore the project plan <span aria-hidden="true">↗</span></a>
           <a className="settings-data-link" href={`${repo}/issues`} target="_blank" rel="noopener noreferrer">Report an issue <span aria-hidden="true">↗</span></a>

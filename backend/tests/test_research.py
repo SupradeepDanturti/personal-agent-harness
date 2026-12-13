@@ -63,6 +63,7 @@ class ResearchTests(OfflineAsyncCase):
             self.assertTrue(caps.read_only)
             self.assertIsNone(caps.operate)
             self.assertIn('Earlier topic', context)
+            self.assertIn('Selected reference', context)
             self.assertNotIn('Follow-up marker', context)
             self.assertNotIn('Unrelated chat', context)
             self.assertEqual(caps.web_search, caps.research_stage != 'answer')
@@ -76,7 +77,10 @@ class ResearchTests(OfflineAsyncCase):
         session = self.runtime.chats.create({})['id']
         self.runtime.store.add_message('user', 'Earlier topic', session_id=session)
         self.runtime.store.add_message('user', 'Unrelated chat')
-        body = {'sessionId': session, 'message': 'Deep research with examples', 'requestId': 'study'}
+        await self.request('/chat-sessions/'+session+'/attachments',
+                           dict(requestId='source', name='notes.md', content='Selected reference'))
+        body = {'sessionId': session, 'message': 'Deep research with examples', 'requestId': 'study',
+                'attachmentIds': ['source']}
         status, first = await self.request('/chat', body)
         self.assertEqual(status, 200, first)
         self.assertIn('research team', first['message'])

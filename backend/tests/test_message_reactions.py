@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 import unittest
@@ -9,13 +10,43 @@ import httpx
 from harness.api.server import create_app
 from harness.agents.tools import _build_tools
 from harness.knowledge.sessions import ChatSessions
-from harness.persistence.message_reactions import MessageReactions
+from harness.persistence.message_reactions import MessageReactions, REACTION_CATALOG, REACTION_NAMES
+from harness.knowledge.memory import build_context_packet
 from harness.persistence.store import LocalStore
 from tests import test_runtime
 from tests.offline_loop import OfflineAsyncCase, RetryTemporaryDirectory
 
 
 class MessageReactionTests(unittest.TestCase):
+    def test_catalog_context_actor_metadata_bounds_and_retired_sources(self):
+        self.assertEqual(len(REACTION_NAMES),len(set(REACTION_NAMES)))
+        self.assertLessEqual(len(REACTION_NAMES),32)
+        self.assertEqual([entry['name'] for entry in REACTION_CATALOG if entry['quick']],['thumbs_up','heart','laugh','surprised','sad','celebrate'])
+        self.assertEqual(len({entry['category'] for entry in REACTION_CATALOG}),8)
+        with closing(LocalStore(':memory:')) as store:
+            chats=ChatSessions(store); chat=chats.create({}); other=chats.create({}); reactions=MessageReactions(store)
+            sources=[]
+            for index in range(6):
+                message=store.add_message('user','Synthetic context '+str(index)+' '+('x'*1000),session_id=chat['id'])
+                reactions.set_user(chat['id'],message['id'],'folded_hands')
+                reactions.set_assistant(chat['id'],message['id'],'sparkling_heart')
+                sources.append(message)
+            packet=build_context_packet(store,session_id=chat['id'])
+            self.assertLessEqual(packet['characters'],packet['limit'])
+            self.assertEqual(packet['text'].count('Owner reaction: folded_hands; actor=user'),6)
+            self.assertEqual(packet['text'].count('Assistant reaction: sparkling_heart; actor=assistant'),6)
+            self.assertNotIn('sparkling_heart',build_context_packet(store,session_id=other['id'])['text'])
+            reactions.set_user(chat['id'],sources[-1]['id'],'wave')
+            self.assertIn('Owner reaction: wave; actor=user',build_context_packet(store,session_id=chat['id'])['text'])
+            reactions.set_user(chat['id'],sources[-1]['id'],None)
+            self.assertNotIn('Owner reaction: wave;',build_context_packet(store,session_id=chat['id'])['text'])
+            store.db.execute('INSERT INTO retired_document_sources VALUES (?)',('message:'+sources[-1]['id'],))
+            packet=build_context_packet(store,session_id=chat['id'])
+            self.assertNotIn(sources[-1]['id'],packet['text'])
+            self.assertEqual(packet['text'].count('Assistant reaction: sparkling_heart; actor=assistant'),5)
+            self.assertIn('do not authorize actions',packet['text'])
+            with self.assertRaises(ValueError): reactions.set_user(chat['id'],sources[0]['id'],'invalid')
+
     def test_legacy_reactions_survive_reopen_and_follow_source_forgetting(self):
         with RetryTemporaryDirectory(dir=Path.cwd()) as directory:
             path = Path(directory) / 'messages.sqlite'
@@ -26,7 +57,7 @@ class MessageReactionTests(unittest.TestCase):
 
             with closing(LocalStore(path)) as store:
                 reactions = MessageReactions(store)
-                reactions.set_assistant('legacy', 'old-message', 'heart')
+                reactions.set_assistant('legacy', 'old-message', 'folded_hands')
                 reactions.set_user('legacy', 'old-message', 'laugh')
 
             with closing(LocalStore(path)) as store:
@@ -34,7 +65,7 @@ class MessageReactionTests(unittest.TestCase):
                 messages = ChatSessions(store).messages('legacy')['messages']
                 reactions.attach(messages)
                 self.assertEqual(messages[0]['reactions'], [
-                    {'actor': 'assistant', 'reaction': 'heart'}, {'actor': 'user', 'reaction': 'laugh'},
+                    {'actor': 'assistant', 'reaction': 'folded_hands'}, {'actor': 'user', 'reaction': 'laugh'},
                 ])
                 memory = store.save_memory({'text': 'Legacy source', 'source': 'old-message', 'provenance': 'explicit'})
                 store.forget_memory(memory['id'], include_source_messages=True)
@@ -60,6 +91,8 @@ class MessageReactionApiTests(OfflineAsyncCase):
                 self.assertIsNone(reaction_tool)
             else:
                 self.assertIsNotNone(reaction_tool)
+                self.assertEqual(reaction_tool.params_json_schema['properties']['reaction']['enum'],sorted(REACTION_NAMES))
+                self.assertLess(len(json.dumps(reaction_tool.params_json_schema)),1500)
                 contexts.append(context)
                 if prompt == 'Good news':
                     arguments = json.dumps({'reaction': 'celebrate'})
@@ -84,6 +117,8 @@ class MessageReactionApiTests(OfflineAsyncCase):
         await self.runtime.model('Background check', '', read_only=True)
 
         self.assertIn('heart', contexts[1])
+        self.assertEqual(contexts[1].count('Assistant reaction: celebrate; actor=assistant'),1)
+        self.assertEqual(contexts[1].count('Owner reaction: heart; actor=user'),1)
         status, page = await test_runtime.RuntimeTests.request(self, f'/chat-sessions/{session}/messages')
         self.assertEqual(status, 200, page)
         reactions = {message['id']: message['reactions'] for message in page['messages']}
@@ -93,6 +128,28 @@ class MessageReactionApiTests(OfflineAsyncCase):
             {'actor': 'assistant', 'reaction': 'celebrate'}, {'actor': 'user', 'reaction': 'heart'},
         ])
         self.assertEqual(reactions[second['userMessageId']], [])
+
+    async def test_queued_followup_sees_assistant_acknowledgment_once(self):
+        started=asyncio.Event(); release=asyncio.Event(); contexts=[]
+        session=self.runtime.chats.create({})['id']
+        async def runner(config,prompt,context,caps):
+            contexts.append((prompt,context))
+            if prompt=='Reaction first':
+                started.set(); await release.wait()
+                caps.react_to_message('sparkles')
+            caps.on_usage(3,3)
+            return 'Followup answer'
+        self.runtime.runner=runner
+        await test_runtime.RuntimeTests.request(self,'/chat-turns',dict(message='Reaction first',sessionId=session,requestId='reaction-first'))
+        await started.wait()
+        second=asyncio.create_task(test_runtime.RuntimeTests.request(self,'/chat',dict(message='How did you react?',sessionId=session,requestId='reaction-next')))
+        await asyncio.sleep(0)
+        release.set()
+        status,result=await second
+        self.assertEqual(status,200,result)
+        self.assertEqual([prompt for prompt,_ in contexts],['Reaction first','How did you react?'])
+        self.assertEqual(contexts[1][1].count('Assistant reaction: sparkles; actor=assistant'),1)
+        self.assertEqual(len(self.runtime.chats.messages(session)['messages']),3)
 
     async def test_chat_reactions_are_scoped_replaceable_and_authenticated(self):
         session = self.runtime.chats.create({'title': 'Reactions'})['id']

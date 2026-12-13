@@ -1,0 +1,198 @@
+[
+  {
+    "name": "thumbs_up",
+    "label": "Thumbs up",
+    "emoji": "\ud83d\udc4d",
+    "category": "Hand gestures",
+    "quick": true
+  },
+  {
+    "name": "heart",
+    "label": "Heart",
+    "emoji": "\u2764\ufe0f",
+    "category": "Hearts",
+    "quick": true
+  },
+  {
+    "name": "laugh",
+    "label": "Laugh",
+    "emoji": "\ud83d\ude02",
+    "category": "Faces",
+    "quick": true
+  },
+  {
+    "name": "surprised",
+    "label": "Surprised",
+    "emoji": "\ud83d\ude2e",
+    "category": "Faces",
+    "quick": true
+  },
+  {
+    "name": "sad",
+    "label": "Sad",
+    "emoji": "\ud83d\ude22",
+    "category": "Faces",
+    "quick": true
+  },
+  {
+    "name": "celebrate",
+    "label": "Celebrate",
+    "emoji": "\ud83c\udf89",
+    "category": "Celebrations",
+    "quick": true
+  },
+  {
+    "name": "folded_hands",
+    "label": "Folded hands",
+    "emoji": "\ud83d\ude4f",
+    "category": "Hand gestures",
+    "quick": false
+  },
+  {
+    "name": "clap",
+    "label": "Clapping hands",
+    "emoji": "\ud83d\udc4f",
+    "category": "Hand gestures",
+    "quick": false
+  },
+  {
+    "name": "wave",
+    "label": "Wave",
+    "emoji": "\ud83d\udc4b",
+    "category": "Hand gestures",
+    "quick": false
+  },
+  {
+    "name": "sparkling_heart",
+    "label": "Sparkling heart",
+    "emoji": "\ud83d\udc96",
+    "category": "Hearts",
+    "quick": false
+  },
+  {
+    "name": "blue_heart",
+    "label": "Blue heart",
+    "emoji": "\ud83d\udc99",
+    "category": "Hearts",
+    "quick": false
+  },
+  {
+    "name": "smile",
+    "label": "Smile",
+    "emoji": "\ud83d\ude0a",
+    "category": "Faces",
+    "quick": false
+  },
+  {
+    "name": "thinking",
+    "label": "Thinking",
+    "emoji": "\ud83e\udd14",
+    "category": "Faces",
+    "quick": false
+  },
+  {
+    "name": "confused",
+    "label": "Confused",
+    "emoji": "\ud83d\ude15",
+    "category": "Faces",
+    "quick": false
+  },
+  {
+    "name": "party_face",
+    "label": "Party face",
+    "emoji": "\ud83e\udd73",
+    "category": "Celebrations",
+    "quick": false
+  },
+  {
+    "name": "trophy",
+    "label": "Trophy",
+    "emoji": "\ud83c\udfc6",
+    "category": "Celebrations",
+    "quick": false
+  },
+  {
+    "name": "sparkles",
+    "label": "Sparkles",
+    "emoji": "\u2728",
+    "category": "Symbols",
+    "quick": false
+  },
+  {
+    "name": "star",
+    "label": "Star",
+    "emoji": "\u2b50",
+    "category": "Symbols",
+    "quick": false
+  },
+  {
+    "name": "hundred",
+    "label": "Hundred points",
+    "emoji": "\ud83d\udcaf",
+    "category": "Symbols",
+    "quick": false
+  },
+  {
+    "name": "sunflower",
+    "label": "Sunflower",
+    "emoji": "\ud83c\udf3b",
+    "category": "Nature",
+    "quick": false
+  },
+  {
+    "name": "seedling",
+    "label": "Seedling",
+    "emoji": "\ud83c\udf31",
+    "category": "Nature",
+    "quick": false
+  },
+  {
+    "name": "rainbow",
+    "label": "Rainbow",
+    "emoji": "\ud83c\udf08",
+    "category": "Nature",
+    "quick": false
+  },
+  {
+    "name": "coffee",
+    "label": "Coffee",
+    "emoji": "\u2615",
+    "category": "Food",
+    "quick": false
+  },
+  {
+    "name": "cake",
+    "label": "Cake",
+    "emoji": "\ud83c\udf70",
+    "category": "Food",
+    "quick": false
+  },
+  {
+    "name": "pizza",
+    "label": "Pizza",
+    "emoji": "\ud83c\udf55",
+    "category": "Food",
+    "quick": false
+  },
+  {
+    "name": "lightbulb",
+    "label": "Light bulb",
+    "emoji": "\ud83d\udca1",
+    "category": "Objects",
+    "quick": false
+  },
+  {
+    "name": "books",
+    "label": "Books",
+    "emoji": "\ud83d\udcda",
+    "category": "Objects",
+    "quick": false
+  },
+  {
+    "name": "rocket",
+    "label": "Rocket",
+    "emoji": "\ud83d\ude80",
+    "category": "Objects",
+    "quick": false
+  }
+]

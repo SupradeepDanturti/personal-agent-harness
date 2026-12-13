@@ -1,10 +1,49 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { useResource } from "../../hooks/useResource";
+import "./report.css";
 import type { Api, Item } from "../../api/client";
 import { workspaceUrl } from "../../app/navigation";
 import { Button } from "../../components/controls";
 import { list, obj, txt } from "../../lib/format";
 
-export function ReportDownload({ api, path }: { api: Api; path: string }) {
+export const OpenReport = createContext<((path: string) => void) | null>(null);
+
+export function ArtifactPanel({ api, path, close }: { api: Api; path: string; close: () => void }) {
+  const file = useResource(api, "/files/read?path=" + encodeURIComponent(path));
+  const panel = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = panel.current!;
+    const compact = matchMedia("(max-width: 1120px)");
+    function display() {
+      element.close();
+      if (compact.matches) element.showModal();
+      else element.show();
+    }
+    display();
+    compact.addEventListener("change", display);
+    return () => { compact.removeEventListener("change", display); element.close(); };
+  }, []);
+  return <dialog ref={panel} className="report-panel" aria-label="Research artifact"
+    onCancel={event => { event.preventDefault(); close(); }}
+    onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); close(); } }}>
+    <header><strong>Research report</strong><ReportDownload api={api} path={path} inPanel />
+      <button type="button" aria-label="Close artifact" onClick={close}>×</button>
+    </header>
+    <article tabIndex={0}>
+      {file.loading ? <p role="status">Opening report…</p> : file.error ?
+        <div role="alert">{file.error} <button onClick={() => void file.reload()}>Retry</button></div> :
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
+          img: ({ alt }) => alt || null,
+          a: ({ href, children }) => href && /^https?:\/\//i.test(href) ? <a href={href} rel="noopener noreferrer" target="_blank">{children}</a> : <>{children}</>,
+        }}>{txt(file.data.content)}</Markdown>}
+    </article>
+  </dialog>;
+}
+
+export function ReportDownload({ api, path, inPanel = false }: { api: Api; path: string; inPanel?: boolean }) {
+  const open = useContext(OpenReport);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const download = async () => {
@@ -24,7 +63,10 @@ export function ReportDownload({ api, path }: { api: Api; path: string }) {
     }
   };
   return <div className="button-row">
-    <Button label="Download Markdown report" isDisabled={busy} onClick={() => void download()} />
+    {!inPanel && open && <button type="button" className="report-card" aria-label="Open research artifact" onClick={() => open(path)}>
+      <span>MD</span><strong>Research report</strong><span aria-hidden="true">›</span>
+    </button>}
+    <Button label={inPanel ? "Download" : "Download Markdown report"} isDisabled={busy} onClick={() => void download()} />
     {error && <span role="alert">{error}</span>}
   </div>;
 }

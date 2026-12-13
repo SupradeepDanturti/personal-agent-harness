@@ -1,0 +1,20 @@
+.composer-tool, .speech-panel button, .chat-commands button {
+  color: var(--ws-text); background: transparent; border: 1px solid var(--ws-line);
+  border-radius: 9px; padding: 6px 9px; min-height: 34px; cursor: pointer;
+}
+.composer-tool { display: inline-grid; place-items: center; min-width: 34px; font-weight: 600; }
+.composer-tool:disabled { cursor: default; opacity: .55; }
+.speech-panel { display: flex; align-items: center; flex-wrap: wrap; flex-basis: 100%; gap: 6px; font-size: 13px; }
+.speech-panel p, .speech-panel textarea { margin: 0; width: 100%; }
+.chat-commands {
+  margin: auto; padding: 16px; color: var(--ws-text); background: var(--ws-card);
+  border: 1px solid var(--ws-line); border-radius: 16px; width: min(420px, 92vw); max-height: 85dvh; font-size: 14px;
+}
+.chat-commands::backdrop { background: #0006; }
+.chat-commands header, .chat-commands button[role=option] { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chat-commands p { margin: 10px 0; font-size: 12px; }
+.chat-commands input { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid var(--ws-line); color: inherit; background: var(--ws-bg); }
+.chat-commands [role=listbox] { margin-top: 8px; max-height: 42dvh; overflow-y: auto; }
+.chat-commands button[role=option] { width: 100%; border: 0; min-height: 40px; text-align: left; }
+.chat-commands kbd { font-size: 11px; white-space: nowrap; }
+.chat-commands button:is(:hover, [aria-selected=true]), .composer-tool:hover, .speech-panel button:hover { background: var(--ws-hover); }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "../../components/controls";
 import { type Api, type Item } from "../../api/client";
 import { text, rows } from "../../lib/knowledge";
@@ -6,6 +6,7 @@ import { useAction } from "../../hooks/useAction";
 import { useData } from "../../hooks/useData";
 import { useResource } from "../../hooks/useResource";
 import { ErrorNotice } from "../../components/ErrorNotice";
+import { useDraft } from "../../lib/drafts";
 import type { Navigate } from "../../app/navigation";
 
 const kindLabel = (kind: unknown) => {
@@ -27,6 +28,7 @@ function OriginalSource({ api, id, kind, navigate }: { api: Api; id: string; kin
       <Button label="Close source" variant="secondary" onClick={() => navigate("History")} />
     </div>
     <ErrorNotice value={source.error} />
+    {kind === "message" && Boolean(selected.sessionId) && <Button label="Open message in chat" onClick={() => navigate("Chat", text(selected.sessionId) === "legacy" ? undefined : text(selected.sessionId), id)} />}
     {kind === "document" && <Button label="Open in Memory" onClick={() => navigate("Memory", id)} />}
     {source.loading && <p role="status">Loading source…</p>}
     {selected.id === id && <>
@@ -64,10 +66,19 @@ function OriginalSource({ api, id, kind, navigate }: { api: Api; id: string; kin
 
 export function HistoryExplorer({ api, sourceId, sourceKind, navigate }: { api: Api; sourceId?: string; sourceKind?: string; navigate: Navigate }) {
   const state = useData(api, "/history/index");
-  const [query, setQuery] = useState("");
+  const saved = useDraft("history-search");
+  const initial = (() => { try { return JSON.parse(saved.value || "{}"); } catch { return {}; } })();
+  const [query, setQuery] = useState<string>(initial.query || "");
   const [result, setResult] = useState<Item | null>(null);
-  const [filter, setFilter] = useState("all");
-  const [searchedQuery, setSearchedQuery] = useState("");
+  const [filter, setFilter] = useState<string>(initial.filter || "all");
+  const [searchedQuery, setSearchedQuery] = useState<string>(initial.searchedQuery || "");
+  useEffect(() => { saved.write(JSON.stringify({ query, filter, searchedQuery })); }, [query, result, filter, searchedQuery]);
+  useEffect(() => {
+    let stale = false;
+    if (initial.searchedQuery) api("/recall/search", { query: initial.searchedQuery })
+      .then((data) => { if (!stale) setResult(data); }).catch(() => {});
+    return () => { stale = true; };
+  }, [api]);
   const search = (semantic = false) => void state.run(async () => {
     if (sourceId) navigate("History");
     setResult(null);

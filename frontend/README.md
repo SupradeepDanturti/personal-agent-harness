@@ -43,7 +43,9 @@ and a writer. The researchers and verifier can search the public web. The
 writer uses their results. Each stage uses the configured model budget.
 The chat stays available while the team works. Open **View research workflow**
 to see progress, cancel, or retry failed stages. Once the team finishes, use
-**Download Markdown report** in chat or Workflows. The same file is in the
+the **Research report** card in chat or Workflows to read the artifact beside
+the conversation. The address preserves the open panel across reloads.
+Use **Download Markdown report** to save a copy. The same file is in the
 workspace's `reports` folder.
 
 ```text
