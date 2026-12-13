@@ -85,9 +85,9 @@ class AgentAdapterTests(unittest.TestCase):
         self.assertEqual(set(schemas), {"remember", "create_schedule", "assistant_operation"})
         self.assertEqual(schemas["remember"]["properties"]["text"]["maxLength"], 2000)
         self.assertEqual(schemas["assistant_operation"]["properties"]["operation"]["enum"], [
-            "browser_read", "memory_search", "goals", "files", "skills", "gmail_read",
+            "browser_read", "memory_search", "goals", "spaces", "chat_title", "files", "skills", "gmail_read",
             "calendar_read", "propose_action", "delegate", "workflow", "notify",
-            "schedule_cron", "complete_goal_step", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read",
+            "schedule_cron", "complete_goal_step", "discovery", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read",
         ])
 
     def test_read_only_removes_write_tools(self):

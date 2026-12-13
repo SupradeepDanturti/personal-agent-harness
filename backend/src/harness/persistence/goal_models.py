@@ -30,7 +30,7 @@ class Goal(BaseModel):
 
     id: str
     title: str = Field(max_length=200)
-    description: str
+    description: str = Field(max_length=12000)
     status: Literal['active', 'paused', 'completed', 'cancelled']
     steps: list[GoalStep] = Field(max_length=100)
     createdAt: int
@@ -38,8 +38,10 @@ class Goal(BaseModel):
 
     @field_validator('title')
     @classmethod
-    def title_is_not_blank(cls, value):
-        return not_blank(value)
+    def title_is_plain_text(cls, value):
+        if any(ord(character) < 32 for character in value):
+            raise ValueError('must not contain control characters')
+        return not_blank(value).strip()
 
     @field_validator('steps')
     @classmethod
@@ -50,17 +52,19 @@ class Goal(BaseModel):
 
 
 class GoalPatch(BaseModel):
-    """What an edit may change. Goal checks the values after merging."""
+    """What an edit may change. Goal checks the merged values; GoalDetails checks parentId and expectedRevision."""
     model_config = ConfigDict(extra='forbid')
 
     title: Any = None
     description: Any = None
     status: Any = None
     steps: Any = None
+    parentId: Any = None
+    expectedRevision: Any = None
 
     @model_validator(mode='after')
     def is_not_empty(self):
-        if not self.model_fields_set:
+        if not self.model_fields_set - {'expectedRevision'}:
             raise ValueError('no goal fields to change')
         return self
 

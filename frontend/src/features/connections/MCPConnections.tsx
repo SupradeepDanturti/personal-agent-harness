@@ -5,16 +5,20 @@ import { text, rows, pretty } from "../../lib/knowledge";
 import { useData } from "../../hooks/useData";
 import { ErrorNotice } from "../../components/ErrorNotice";
 import type { Navigate } from "../../app/navigation";
+import { connectorMatches } from "./catalog";
 import { ReadinessReport } from "./Readiness";
 
 type Access = "disabled" | "read" | "approval";
 
-export function MCPConnections({ api, navigate }: { api: Api; navigate: Navigate }) {
+export function MCPConnections({ api, navigate, query = "" }: { api: Api; navigate: Navigate; query?: string }) {
   const state = useData(api, "/mcp");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [notice, setNotice] = useState("");
+  const matches = rows(state.data.connections).filter(connection => connectorMatches(query, connection, "MCP custom tools owner grants"));
+  const showSetup = connectorMatches(query, { label: "MCP servers", category: "custom tools", configured: true }, "owner grants disabled read approval");
+  if (!showSetup && !matches.length) return <p>No MCP connectors match this search.</p>;
   return (
     <section className="section-card knowledge-card" aria-label="MCP connections">
       <div className="eyebrow">BRING YOUR OWN TOOLS</div>
@@ -22,7 +26,7 @@ export function MCPConnections({ api, navigate }: { api: Api; navigate: Navigate
       <p>Connect a server you trust, discover its tools, then choose what your assistant can use. Adding a server grants no tool access.</p>
       <ErrorNotice value={state.error} />
       {notice && <p role="status">{notice}</p>}
-      <div className="stack-form">
+      {showSetup && <div className="stack-form">
         <label className="native-field">MCP server name
           <input value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder="My research tools" />
         </label>
@@ -39,10 +43,10 @@ export function MCPConnections({ api, navigate }: { api: Api; navigate: Navigate
           setName(""); setUrl(""); setToken("");
           setNotice("Server saved. Discover its tools before granting access.");
         })} />
-      </div>
+      </div>}
       <div className="mcp-connections">
-        {rows(state.data.connections).map((connection) => <MCPServer key={text(connection.id)} api={api} connection={connection} reload={state.reload} navigate={navigate} />)}
-        {!rows(state.data.connections).length && <p className="section-description">No MCP servers added yet.</p>}
+        {matches.map((connection) => <MCPServer key={text(connection.id)} api={api} connection={connection} reload={state.reload} navigate={navigate} />)}
+        {!matches.length && <p className="section-description">No MCP servers added yet.</p>}
       </div>
     </section>
   );

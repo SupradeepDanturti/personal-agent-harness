@@ -1,7 +1,11 @@
+import json
+from importlib.resources import files
+
 from harness.knowledge.sessions import DEFAULT_SESSION_ID
 
 
-REACTION_NAMES = ('thumbs_up', 'heart', 'laugh', 'surprised', 'sad', 'celebrate')
+REACTION_CATALOG = json.loads(files('harness.persistence').joinpath('reaction_catalog.json').read_text(encoding='utf-8'))
+REACTION_NAMES = tuple(entry['name'] for entry in REACTION_CATALOG)
 
 
 def initialize_message_reactions(db):

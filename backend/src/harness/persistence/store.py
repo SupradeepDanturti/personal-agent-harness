@@ -7,6 +7,9 @@ from harness.agents.workflows import validate_workflow, workflow_task_id
 from harness.knowledge.index import initialize_knowledge, forget_knowledge, invalidate_knowledge
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
+from harness.knowledge.projects import initialize_projects, invalidate_projects, GoalDetails
+from harness.persistence.discovery import initialize_discovery, forget_discovery
+from harness.persistence.chat_attachments import initialize_chat_attachments, ChatAttachments
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
 from harness.persistence.goal_models import Goal, GoalPatch, validate_goal
@@ -100,9 +103,12 @@ class LocalStore:
             CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
             initialize_sessions(self.db)
             initialize_chat_turns(self.db)
+            initialize_chat_attachments(self.db)
             initialize_message_reactions(self.db)
             initialize_documents(self.db)
+            initialize_discovery(self.db)
             initialize_knowledge(self.db)
+            initialize_projects(self.db)
         except BaseException:
             self.db.close()
             self._closed = True
@@ -171,9 +177,7 @@ class LocalStore:
             m=dict(id=_id(),role=role,content=_req(content,'Message',200000),runId=run_id,createdAt=_now())
             self.db.execute('INSERT INTO messages VALUES (?,?,?,?,?)',(m['id'],role,m['content'],run_id,m['createdAt']))
             self.db.execute('INSERT INTO chat_message_sessions VALUES (?,?)',(m['id'],session_id))
-            first_user=role=='user' and session_id!=DEFAULT_SESSION_ID and session['title']=='New conversation' and not self.db.execute('SELECT 1 FROM chat_message_sessions WHERE session_id=? AND message_id!=? LIMIT 1',(session_id,m['id'])).fetchone()
-            title=(' '.join(''.join(c if ord(c)>=32 else ' ' for c in m['content'].splitlines()[0]).split())[:80] or 'New conversation') if first_user else session['title']
-            self.db.execute('UPDATE chat_sessions SET title=?,updated_at=? WHERE id=?',(title,m['createdAt'],session_id))
+            self.db.execute('UPDATE chat_sessions SET updated_at=? WHERE id=?',(m['createdAt'],session_id))
             return m
         return self._tx(work)
     def list_messages(self,limit=100,session_id=None,*,for_agent=False,before_message=None):
@@ -225,9 +229,12 @@ class LocalStore:
             r=self.db.execute('SELECT * FROM memories WHERE id=?',(id,)).fetchone()
             if not r: raise ValueError('Memory not found')
             m=self._memory(r); lineage=self.memory_lineage(id); phrases={m['text'],*(v['snapshot']['text'] for v in lineage)}
+            forget_discovery(self.db, ['memory:'+id,*m['sourceIds'],*(source for version in lineage for source in version['snapshot']['sourceIds'])], phrases)
             MemoryDocuments(self).invalidate(['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])],phrases,retired_sources=['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])])
+            invalidate_projects(self.db)
             forget_knowledge(self.db, m, phrases, m['sourceIds'] if include_source_messages else ())
             self.db.execute('UPDATE chat_turns SET context=NULL WHERE context IS NOT NULL')
+            ChatAttachments(self).forget_claims(phrases)
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_templates'").fetchone():
                 from harness.agents.templates import WorkflowTemplates
                 WorkflowTemplates(self).forget_claims(phrases)
@@ -236,7 +243,7 @@ class LocalStore:
             self.db.execute('DELETE FROM memories WHERE id=?',(id,)); self.db.execute('DELETE FROM memory_versions WHERE memory_id=?',(id,)); self.db.execute("DELETE FROM settings WHERE key IN ('conversationSummary','alignmentSynthesis') OR key LIKE 'conversationSummary:%' OR key LIKE 'dream:%'")
             for p in phrases:
                 if not p: continue
-                for table,cols in [('tasks',['prompt','result','error']),('notifications',['title','body']),('goals',['title','description']),('chat_sessions',['title']),('chat_turns',['error'])]:
+                for table,cols in [('tasks',['prompt','result','error']),('notifications',['title','body']),('goals',['title','description']),('chat_sessions',['title']),('spaces',['title','description']),('chat_turns',['error'])]:
                     for c in cols: self.db.execute(f"UPDATE {table} SET {c}=replace({c},?,'[forgotten]') WHERE instr({c},?)>0",(p,p))
                 for goal in self._rows('SELECT id,steps FROM goals'):
                     steps=json.loads(goal['steps'])
@@ -588,19 +595,30 @@ class LocalStore:
         return [self._event(row) for row in self._rows(
             'SELECT * FROM events ORDER BY created_at DESC,rowid DESC LIMIT ?', max(1, min(1000, limit)))]
 
-    def create_goal(self,input):
-        title=input['title']; now=_now()
-        goal=validate_goal(Goal,dict(id=_id(),title=title.strip() if isinstance(title,str) else title,
-            description=input.get('description',''),status='active',steps=input.get('steps',[]),createdAt=now,updatedAt=now)).model_dump()
-        self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(goal['id'],goal['title'],goal['description'],goal['status'],canonical_json(goal['steps']),now,now)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(goal['id'],)).fetchone())
-    def _goal(self,r): return dict(id=r['id'],title=r['title'],description=r['description'],status=r['status'],steps=json.loads(r['steps']),createdAt=r['created_at'],updatedAt=r['updated_at'])
+    def create_goal(self,input,origin=None):
+        def work():
+            now=_now()
+            goal=validate_goal(Goal,dict(id=_id(),title=input.get('title'),description=input.get('description',''),status='active',steps=input.get('steps',[]),createdAt=now,updatedAt=now)).model_dump()
+            if origin and (origin.get('sourceMessageId') or origin.get('sourceTaskId')):
+                prior=self.db.execute('SELECT g.* FROM goals g JOIN goal_details d ON d.goal_id=g.id WHERE g.title=? AND d.source_message_id IS ? AND d.source_task_id IS ? AND d.parent_id IS ?',(goal['title'],origin.get('sourceMessageId'),origin.get('sourceTaskId'),input.get('parentId'))).fetchone()
+                if prior: return self._goal(prior)
+            GoalDetails(self).save(goal['id'],input,origin or {'creator':'owner'})
+            self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(goal['id'],goal['title'],goal['description'],goal['status'],canonical_json(goal['steps']),now,now))
+            return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(goal['id'],)).fetchone())
+        return self._tx(work)
+    def _goal(self,r): return dict(id=r['id'],title=r['title'],description=r['description'],status=r['status'],steps=json.loads(r['steps']),createdAt=r['created_at'],updatedAt=r['updated_at'],**GoalDetails(self).read(r['id']))
     def list_goals(self): return [self._goal(r) for r in self._rows('SELECT * FROM goals ORDER BY updated_at DESC')]
     def update_goal(self,id,patch):
-        r=self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone()
-        if not r: raise ValueError('Goal not found')
-        changes=validate_goal(GoalPatch,patch).model_dump(exclude_unset=True)
-        n=validate_goal(Goal,{**self._goal(r),**changes}).model_dump()
-        self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+        def work():
+            changes=validate_goal(GoalPatch,patch).model_dump(exclude_unset=True)
+            r=self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone()
+            if not r: raise ValueError('Goal not found')
+            current=self._goal(r)
+            n=validate_goal(Goal,{k:changes.get(k,current[k]) for k in Goal.model_fields}).model_dump()
+            GoalDetails(self).save(id,changes)
+            self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id))
+            return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+        return self._tx(work)
     def reserve_usage(self,run_id,limit,reserve_tokens):
         if type(limit) is not int or limit<0 or type(reserve_tokens) is not int or reserve_tokens<1: raise ValueError('Invalid token budget')
         def work():

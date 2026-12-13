@@ -1,6 +1,8 @@
 import json
 import re
+from html import escape
 from urllib.parse import urlsplit
+from markdown_it import MarkdownIt
 
 from harness.agents.workflows import research_workflow
 
@@ -51,8 +53,39 @@ def report_workflow(prompt):
     return graph
 
 
-def report_path(workflow_id):
-    return f'reports/{workflow_id}.md'
+def report_path(workflow_id, output='answer'):
+    suffix = 'html' if output == 'render-html' else 'md'
+    return f'reports/{workflow_id}.{suffix}'
+
+
+def html_followup(message):
+    return bool(re.fullmatch(
+        r'(?:(?:can|could|would) you )?(?:please )?(?:(?:write|make|save|create|export|convert|render|give me|put|turn|redo) )?'
+        r'(?:(?:it|this|that|the|an?|as|in|into|to|me|report|research|results|artifact|i mean|file|a standalone) )*'
+        r'html(?: (?:file|artifact|report|format|page|instead|please))*[.!?]*',
+        ' '.join(message.lower().split())))
+
+
+def with_html(graph):
+    graph['nodes'].append(dict(id='render-html', role='HTML renderer', prompt='Render the complete report as static HTML.',
+                               dependsOn=[graph['output']]))
+    graph['output'] = 'render-html'
+    return graph
+
+
+def render_report(markdown):
+    parser = MarkdownIt('commonmark', {'html': False}).enable('table')
+    parser.renderer.rules['image'] = lambda tokens, idx, options, env: escape(tokens[idx].content)
+    body = parser.render(markdown)
+    return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research report</title><style>
+body{max-width:760px;margin:auto;padding:5%;color:#1f302f;background:#fcfbf7;font:16px/1.65 system-ui}
+h1,h2{font-family:Georgia,serif;line-height:1.18;color:#203c37}h1{font-size:2em}h2{margin-top:1.5em}
+table,pre{display:block;overflow:auto;font-size:.87em}table{border-collapse:collapse}
+th,td{min-width:96px;vertical-align:top;padding:10px;border-bottom:1px solid #c9d5cb}
+th{background:#23453f;color:white}a{color:#91502d}blockquote{border-left:3px solid #91502d;padding-left:1em;margin:1em 0}
+</style></head><body>''' + body + '</body></html>'
 
 
 def grounded_links(report, urls):
@@ -78,7 +111,7 @@ class ChatResearch:
             workflow_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL UNIQUE)''')
 
     def origin(self, workflow_id):
-        return self.db.execute('''SELECT t.session_id, t.user_message_id FROM chat_research r
+        return self.db.execute('''SELECT r.turn_id, t.session_id, t.user_message_id FROM chat_research r
             JOIN chat_turns t ON t.id=r.turn_id WHERE r.workflow_id=?''', (workflow_id,)).fetchone()
 
     def context(self, origin):
@@ -109,14 +142,40 @@ class ChatResearch:
             workflow_id = row['workflow_id']
             replies[row['assistant_message_id']]['research'] = dict(
                 workflowId=workflow_id, status=row['status'],
-                reportPath=report_path(workflow_id) if row['status'] == 'completed' else None)
+                reportPath=report_path(workflow_id, self.store.get_workflow(workflow_id)['output']) if row['status'] == 'completed' else None)
 
-    def dispatch(self, turn, message, create_workflow, chat_turns):
+    def conversion(self, turn, message):
+        if turn['attachmentIds'] or not html_followup(message):
+            return None
+        recent = self.store.list_messages(8, session_id=turn['sessionId'], for_agent=True,
+                                          before_message=turn['userMessageId'])
+        if turn['replyToMessageId']:
+            recent = [{'role': 'assistant', 'id': turn['replyToMessageId'], 'content': ''}]
+        self.attach(recent)
+        for item in reversed(recent):
+            if item['role'] != 'assistant':
+                continue
+            source = item.get('research', {}).get('reportPath')
+            if source and source.endswith('.md'):
+                return with_html(dict(prompt=message, output='report-source', nodes=[
+                    dict(id='report-source', role='Read saved report', prompt=source, dependsOn=[])]))
+            if source and source.endswith('.html'):
+                continue
+            if not item['content'].lstrip().lower().startswith(('```html', '``` html', '<!doctype html', '<html')):
+                break
+        return None
+
+    def dispatch(self, turn, message, create_workflow, chat_turns, conversion=None):
+        graph = conversion or report_workflow(message)
+        if not conversion and re.search(r'\b(?:as|in|into|output|an?) (?:an? )?html\b|\bhtml (?:artifact|report|file)\b', message, re.I):
+            with_html(graph)
         def work():
-            workflow = create_workflow(report_workflow(message))
+            workflow = create_workflow(graph)
             identifier = workflow['id']
             self.db.execute('INSERT INTO chat_research VALUES (?,?)', (identifier, turn['id']))
-            chat_turns.complete(turn['id'], 'I started a research team to check the evidence and look for examples. '
-                                'A verifier will review the findings before the team writes a Markdown report. '
+            kind = 'HTML' if graph['output'] == 'render-html' else 'Markdown'
+            chat_turns.complete(turn['id'], 'I started converting the saved report to an HTML artifact.' if conversion else
+                                'I started a research team to check the evidence and look for examples. '
+                                f'A verifier will review the findings before the team writes the {kind} report. '
                                 'You can keep chatting while it runs.')
         self.store._tx(work)

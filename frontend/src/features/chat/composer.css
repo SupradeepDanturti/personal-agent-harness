@@ -1,0 +1,38 @@
+.composer-tool, .speech-panel button, .chat-commands button {
+  color: var(--ws-text); background: transparent; border: 1px solid var(--ws-line);
+  border-radius: 9px; padding: 6px 9px; min-height: 34px; cursor: pointer;
+}
+.composer-tool { display: inline-grid; place-items: center; min-width: 34px; font-weight: 600; }
+.composer-tool:disabled { cursor: default; opacity: .55; }
+.speech-panel { display: flex; align-items: center; flex-wrap: wrap; flex-basis: 100%; gap: 6px; font-size: 13px; }
+.speech-panel p, .speech-panel textarea { margin: 0; width: 100%; }
+.chat-commands {
+  margin: auto; padding: 16px; color: var(--ws-text); background: var(--ws-card);
+  border: 1px solid var(--ws-line); border-radius: 16px; width: min(420px, 92vw); max-height: 85dvh; font-size: 14px;
+}
+.chat-commands::backdrop { background: #0006; }
+.chat-commands header, .chat-commands button[role=option] { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chat-commands p { margin: 10px 0; font-size: 12px; }
+.chat-commands input { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid var(--ws-line); color: inherit; background: var(--ws-bg); }
+.chat-commands [role=listbox] { margin-top: 8px; max-height: 42dvh; overflow-y: auto; }
+.chat-commands button[role=option] { width: 100%; border: 0; min-height: 40px; text-align: left; }
+.chat-commands kbd { font-size: 11px; white-space: nowrap; }
+.chat-commands button:is(:hover, [aria-selected=true]), .composer-tool:hover, .speech-panel button:hover { background: var(--ws-hover); }
+.workspace-shell .composer { container-type: inline-size; padding: 12px; border: 1px solid var(--ws-line); border-radius: 22px; box-shadow: 0 3px 14px #00000008; }
+.workspace-shell .composer:focus-within { border-color: color-mix(in srgb,var(--ws-accent) 48%,var(--ws-line)); }
+.workspace-shell .composer #message { padding: 4px 6px 8px; resize: none; font-size: 15px; height: auto; min-height: 58px; max-height: 26dvh; field-sizing: content; }
+.workspace-shell .composer .composer-footer { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 3px; padding: 0; }
+.composer-footer .composer-attachments { display: contents; }
+.composer-footer .composer-attachments > :not(.composer-attachment-actions), .composer-footer .speech-panel { order: -1; flex: 1 0 100%; min-width: 0; margin: 0 0 6px; }
+.composer-footer .composer-attachment-actions { padding: 0; gap: 3px; }
+.workspace-shell .composer-footer .composer-tool { flex: none; width: 36px; height: 36px; min-width: 0; padding: 0; border: 0; border-radius: 50%; color: var(--ws-text); background: transparent; }
+.workspace-shell .composer-footer .composer-tool:hover:enabled { background: var(--ws-hover); }
+.workspace-shell .composer-footer > .composer-model { display: block; font: 12px system-ui; margin: 0 auto 0 6px; }
+.workspace-shell .composer-footer .composer-send { color: white; background: var(--ws-user); }
+.workspace-shell .composer-footer .composer-send:hover:enabled { background: var(--ws-accent); }
+.workspace-shell .composer-footer .composer-send:disabled { opacity: .75; background: var(--ws-hover); color: var(--ws-muted); }
+@container (max-width: 390px) {
+  .workspace-shell .composer-footer > .composer-model { font-size: 0; margin-left: 0; }
+  .workspace-shell .composer-footer .composer-tool { width: clamp(26px, 12cqw, 36px); height: clamp(26px, 12cqw, 36px); min-height: 0; }
+  .workspace-shell .composer-footer .composer-attachment-actions, .workspace-shell .composer .composer-footer { gap: 1px; }
+}

@@ -40,7 +40,7 @@ class GoalEditTests(OfflineAsyncCase):
 
     async def test_bad_edits_are_rejected_by_both_routes(self):
         goal = self.make_goal()
-        cases = [({}, 'no goal fields'), ({'titel': 'Typo'}, 'titel'),
+        cases = [({}, 'no goal fields'), ({'titel': 'Typo'}, 'Invalid goal'),
                  ({'description': None}, 'description'), ({'description': 123}, 'description')]
         for patch, message in cases:
             with self.subTest(route='agent', patch=patch), self.assertRaisesRegex(ValueError, message):
@@ -113,11 +113,35 @@ class GoalEditTests(OfflineAsyncCase):
                                                      'title': title, 'steps': steps})
         self.assertEqual(self.saved(goal), saved)
 
-    async def test_only_the_owner_route_can_complete_a_step_without_evidence(self):
+    async def test_owner_route_cannot_complete_a_step(self):
         goal = self.make_goal()
         steps = [{'id': 'one', 'title': 'Book the venue', 'status': 'completed'}]
-        with self.assertRaisesRegex(ValueError, 'evidence'):
-            await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': steps})
-        status, _ = await self.request(f"/goals/{goal['id']}", {'steps': steps}, 'PATCH')
-        self.assertEqual(status, 200)
-        self.assertEqual(self.saved(goal)['steps'], steps)
+        status, body = await self.request(f"/goals/{goal['id']}", {'steps': steps}, 'PATCH')
+        self.assertEqual(status, 400)
+        self.assertRegex(body['error'], 'evidence')
+        self.assertEqual(self.saved(goal)['steps'], [])
+
+    async def test_agent_steps_that_are_not_a_list_keep_the_existing_steps(self):
+        step = {'id': 'one', 'title': 'Book the venue', 'status': 'pending'}
+        goal = self.runtime.store.create_goal(dict(title='Plan the festival', steps=[step]))
+        for steps in ('Book the hall', None, {'id': 'two'}):
+            with self.subTest(steps=steps), self.assertRaisesRegex(ValueError, 'Invalid goal steps'):
+                await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': steps})
+        self.assertEqual(self.saved(goal)['steps'], [step])
+
+    async def test_agent_goal_with_steps_that_are_not_a_list_is_not_created(self):
+        with self.assertRaisesRegex(ValueError, 'Invalid goal steps'):
+            await self.runtime.operate('goals', {'action': 'create', 'title': 'Plan', 'steps': 'Book the hall'})
+        self.assertEqual(self.runtime.store.list_goals(), [])
+
+    async def test_agent_goal_without_steps_is_created_empty(self):
+        for args in ({}, {'steps': None}):
+            with self.subTest(args=args):
+                goal = await self.runtime.operate('goals', {'action': 'create', 'title': 'Plan', **args})
+                self.assertEqual(goal['steps'], [])
+
+    async def test_agent_text_steps_become_pending_steps(self):
+        goal = self.make_goal()
+        await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], 'steps': ['Book the hall']})
+        [step] = self.saved(goal)['steps']
+        self.assertEqual((step['title'], step['status']), ('Book the hall', 'pending'))

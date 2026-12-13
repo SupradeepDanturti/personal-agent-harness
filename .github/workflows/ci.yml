@@ -49,6 +49,15 @@ jobs:
       - name: Exercise resumable conversations and reusable teams
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_sessions_acceptance
+      - name: Exercise chat commands, dictation and references
+        working-directory: .
+        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance tests.ui_chat_attachments_acceptance
+      - name: Exercise agent-created projects and scoped discussions
+        working-directory: .
+        run: uv run --locked --directory backend python -u -m tests.ui_projects_acceptance
+      - name: Exercise expanded reactions and keyboard focus
+        working-directory: .
+        run: uv run --locked --directory backend python -u -m tests.ui_reactions_acceptance
       - name: Exercise authentication and workspace settings
         working-directory: .
         run: |
@@ -59,7 +68,9 @@ jobs:
         run: uv run --locked --directory backend python -u -m tests.ui_pages_acceptance
       - name: Exercise sourced agent documents, owner corrections and restart
         working-directory: .
-        run: uv run --locked --directory backend python -u -m tests.ui_documents_acceptance
+        run: |
+          uv run --locked --directory backend python -u -m tests.ui_documents_acceptance
+          uv run --locked --directory backend python -u -m tests.ui_discovery_acceptance
   backend:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

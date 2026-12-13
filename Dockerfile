@@ -6,6 +6,7 @@ RUN npm ci
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src ./src
 COPY frontend/tests ./tests
+COPY backend/src/harness/persistence/reaction_catalog.json /build/backend/src/harness/persistence/reaction_catalog.json
 RUN npm run check && npm run build
 
 FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b AS runtime

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { OpenReport } from "../workflows/ResearchReport";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
 import { type Api } from "../../api/client";
@@ -9,8 +10,9 @@ import { Card, Feedback, Area } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { useDraft } from "../../lib/drafts";
 
-export function Files({ api }: { api: Api }) {
+export function Files({ api, selectedPath }: { api: Api; selectedPath?: string }) {
   const [directory, setDirectory] = useState("");
+  const open = useContext(OpenReport);
   const [folderDraft, setFolderDraft] = useState("");
   const resource = useResource(
     api,
@@ -21,6 +23,14 @@ export function Files({ api }: { api: Api }) {
   const path = pathDraft.value ?? "";
   const fileDraft = useDraft(`files:content:${path.trim()}`);
   const [loaded, setLoaded] = useState({ path: "", content: "" });
+  useEffect(() => {
+    function saved(event: Event) {
+      const detail = (event as CustomEvent<{ path: string; content: string }>).detail;
+      if (detail.path === path.trim()) setLoaded(detail);
+    }
+    window.addEventListener("artifact-saved", saved);
+    return () => window.removeEventListener("artifact-saved", saved);
+  }, [path]);
   const content = fileDraft.value ?? (loaded.path === path.trim() ? loaded.content : "");
   const items = list(resource.data, "files");
   const read = (filePath = path) =>
@@ -31,6 +41,14 @@ export function Files({ api }: { api: Api }) {
       pathDraft.write(filePath);
       setLoaded({ path: filePath.trim(), content: txt(data.content) });
     });
+  useEffect(() => {
+    if (!selectedPath) return;
+    let current = true;
+    void api(`/files/read?path=${encodeURIComponent(selectedPath)}`).then(data => {
+      if (current) { pathDraft.write(selectedPath); setLoaded({ path: selectedPath, content: txt(data.content) }); }
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [api, selectedPath]);
   const download = () => {
     const url = URL.createObjectURL(
       new Blob([content], { type: "text/plain;charset=utf-8" }),
@@ -51,8 +69,7 @@ export function Files({ api }: { api: Api }) {
       {fileDraft.warning && <Feedback notice={fileDraft.warning} />}
       <Card title="Workspace files">
         <p className="section-description">
-          Paths stay inside the assistant workspace. Artifacts display as text;
-          HTML is never executed in this app.
+          Open saved Markdown or HTML beside this page. HTML previews block scripts and external resources.
         </p>
         <form
           className="inline-form"
@@ -124,6 +141,8 @@ export function Files({ api }: { api: Api }) {
             maxLength={60000}
           />
           <div className="button-row">
+            {open && /\.(md|html)$/i.test(path.trim()) && !path.startsWith("memory/") &&
+              <Button label="Open artifact" isDisabled={action.busy || fileDraft.value !== undefined} onClick={() => open(path.trim())} />}
             <Button
               label="Read file"
               variant="secondary"

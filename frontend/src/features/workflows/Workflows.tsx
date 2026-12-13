@@ -198,7 +198,7 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
                   <details open>
                     <summary>Final answer</summary>
                     {Boolean(item.reportPath) && <ReportDownload api={api} path={txt(item.reportPath)} />}
-                    <pre>{txt(item.result)}</pre>
+                    {!item.reportPath && <pre>{txt(item.result)}</pre>}
                   </details>
                 )}
                 {Boolean(item.error) && (

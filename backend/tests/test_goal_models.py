@@ -14,7 +14,8 @@ class GoalModelTests(unittest.TestCase):
         self.assertEqual(Goal.model_validate({**GOAL, 'steps': [step]}).model_dump()['steps'], [step])
 
     def test_invalid_goals_are_rejected(self):
-        cases = [{'title': '  '}, {'title': 'x' * 201}, {'description': None}, {'status': 'done'},
+        cases = [{'title': '  '}, {'title': 'x' * 201}, {'title': 'Plan\nthe festival'}, {'description': None},
+                 {'description': 'x' * 12001}, {'status': 'done'},
                  {'steps': [{'id': 'a'}]}, {'steps': [{**STEP, 'title': ' '}]}, {'steps': [STEP, STEP]},
                  {'steps': [{**STEP, 'id': str(n)} for n in range(101)]}]
         for change in cases:
@@ -22,10 +23,13 @@ class GoalModelTests(unittest.TestCase):
                 Goal.model_validate({**GOAL, **change})
 
     def test_patch_rejects_protected_fields_and_empty_edits(self):
-        for patch in ({}, {'id': 'other'}, {'createdAt': 2}, {'updatedAt': 2}, {'titel': 'Typo'}):
+        for patch in ({}, {'expectedRevision': 1}, {'id': 'other'}, {'createdAt': 2}, {'updatedAt': 2}, {'titel': 'Typo'}):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 GoalPatch.model_validate(patch)
 
+    def test_title_is_saved_without_surrounding_spaces(self):
+        self.assertEqual(Goal.model_validate({**GOAL, 'title': '  Plan  '}).title, 'Plan')
+
     def test_patch_covers_exactly_the_editable_fields(self):
         self.assertEqual(set(GoalPatch.model_fields),
-                         set(Goal.model_fields) - {'id', 'createdAt', 'updatedAt'})
+                         set(Goal.model_fields) - {'id', 'createdAt', 'updatedAt'} | {'parentId', 'expectedRevision'})

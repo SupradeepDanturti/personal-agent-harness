@@ -11,6 +11,7 @@ import { readDestination, workspaceUrl, type Navigate } from "./navigation";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { Chat } from "../features/chat/Chat";
 import { Memory } from "../features/memory/Memory";
+import { Library } from "../features/library/Library";
 import { Goals } from "../features/goals/Goals";
 import { Schedules } from "../features/schedules/Schedules";
 import { Workflows } from "../features/workflows/Workflows";
@@ -24,6 +25,7 @@ import { Activity } from "../features/activity/Activity";
 import { HistoryExplorer } from "../features/history/HistoryExplorer";
 import { People } from "../features/people/People";
 import { Repairs } from "../features/repairs/Repairs";
+import { Discovery } from "../features/discovery/Discovery";
 import { Evidence } from "../features/evidence/Evidence";
 
 export function App() {
@@ -122,9 +124,15 @@ export function App() {
       <span className="login-footer">Your workspace. Your context. Your control.</span>
     </main>:<DraftContext.Provider value={workspaceDrafts}><WorkspaceShell api={api} runtime={runtime} view={view} onNavigate={setView} mode={mode} onModeChange={setMode} onDisconnect={disconnect}>
       {destination.error&&<div role="alert" className="error">{destination.error}</div>}
-      {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"} sessionId={id} onSelect={sessionId=>setView("Chat",sessionId)}/>}
+      {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"} sessionId={id} messageId={kind} onSelect={(sessionId, replace, messageId)=>{
+        if (replace) { window.history.replaceState(null,"",workspaceUrl("Chat",sessionId,messageId)); setDestination({view:"Chat",id:sessionId,kind:messageId}); }
+        else setView("Chat",sessionId,messageId);
+      }}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
-        {view==="Goals"&&<Goals api={api}/>}
+        {view==="Goals"&&<Goals api={api} navigate={setView}/>}
+        {view==="Library"&&<Library api={api} navigate={setView} selectedId={id}/>}
+        {view==="Feed"&&<Discovery api={api} kind="update" navigate={setView}/>}
+        {view==="Ideas"&&<Discovery api={api} kind="idea" navigate={setView}/>}
         {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}
         {view==="History"&&<HistoryExplorer api={api} sourceId={id} sourceKind={kind} navigate={setView}/>}
         {view==="People"&&<People api={api}/>}
@@ -136,7 +144,7 @@ export function App() {
         {view==="Browser"&&<Browser api={api} token={token} navigate={setView}/>}
         {view==="Approvals"&&<Approvals key={JSON.stringify([kind, id])} api={api} recordId={id} recordKind={kind} navigate={setView}/>}
         {view==="Inbox"&&<Inbox api={api} navigate={setView} receiptId={id}/>}
-        {view==="Files"&&<Files api={api}/>}
+        {view==="Files"&&<Files api={api} selectedPath={id}/>}
         {view==="Connections"&&<Connections api={api} runtime={runtime} navigate={setView}/>}
         {view==="Activity"&&<Activity api={api} navigate={setView} eventId={id}/>}
       </div>

@@ -36,6 +36,65 @@ def temporary_workspace():
 
 
 class SessionUIAcceptance(unittest.TestCase):
+    def test_edit_preview_and_quote_an_artifact(self):
+        calls = []
+        async def runner(config, prompt, context, caps):
+            calls.append(prompt)
+            caps.on_usage(3, 3)
+            return 'Read the selected text'
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, lambda cfg, store: Runtime(cfg, store=store, runner=runner)) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    api = httpx.Client(base_url=origin+'/api/', headers={'Authorization': 'Bearer '+TOKEN}, trust_env=False)
+                    path = 'reports/example.html'
+                    html = '<h1>Visible title</h1><p>Only this passage</p><script>parent.intrusion=true</script><img src="/outside">'
+                    api.post('files', json=dict(path=path,content=html)).raise_for_status()
+                    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                    outside = []
+                    page.on('request', lambda req: outside.append(req.url) if req.url.endswith('/outside') else None)
+                    page.goto(origin+'/#/chat?artifact='+path)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    def button(name):
+                        return page.get_by_role('button', name=name, exact=True)
+                    button('Connect workspace').click()
+                    frame = page.frame_locator('iframe[title="HTML artifact preview"]')
+                    expect(frame.locator('h1')).to_have_text('Visible title')
+                    self.assertEqual(outside, [])
+                    self.assertFalse(page.evaluate('Boolean(window.intrusion)'))
+                    composer = page.get_by_label('Message your assistant')
+                    composer.fill('Explain this')
+                    frame.locator('p').evaluate('(node) => node.ownerDocument.getSelection().selectAllChildren(node)')
+                    button('Ask agent about selection').click()
+                    expect(composer).to_have_value('> reports/example.html\n> Only this passage\n\nExplain this')
+                    self.assertFalse(calls)
+                    composer.press('Enter')
+                    expect(page.get_by_text('Read the selected text', exact=True)).to_be_visible()
+                    self.assertEqual(calls, ['> reports/example.html\n> Only this passage\n\nExplain this'])
+                    button('Edit').click()
+                    editor = page.get_by_label('Artifact source')
+                    editor.fill('<h1>Edited title</h1>')
+                    button('Preview').click()
+                    expect(frame.locator('h1')).to_have_text('Edited title')
+                    button('Save changes').click()
+                    expect(button('Save changes')).to_have_count(0)
+                    page.reload()
+                    expect(frame.locator('h1')).to_have_text('Edited title')
+                    button('Edit').click()
+                    editor.fill('stale draft')
+                    api.post('files',json=dict(path=path,content='Newer version')).raise_for_status()
+                    button('Save changes').click()
+                    expect(page.get_by_role('alert')).to_contain_text('Artifact changed')
+                    expect(editor).to_have_value('stale draft')
+                    self.assertEqual(api.get('files/read',params={'path':path}).json()['content'],'Newer version')
+                    api.close()
+                finally:
+                    browser.close()
+
     def test_chat_research_report_survives_reload_and_downloads(self):
         with temporary_workspace() as folder:
             root = Path(folder)
@@ -58,6 +117,25 @@ class SessionUIAcceptance(unittest.TestCase):
                     page.reload()
                     download = page.get_by_role('button', name='Download Markdown report')
                     expect(download).to_be_visible(timeout=20000)
+                    artifact = page.get_by_role('dialog', name='Research artifact')
+                    page.get_by_role('button', name='Open research artifact').click()
+                    expect(artifact).to_contain_text('Synthetic local acceptance result')
+                    page.keyboard.press('Escape')
+                    expect(artifact).not_to_be_visible()
+                    page.set_viewport_size({'width': 1440, 'height': 900})
+                    composer.fill('Keep my draft')
+                    page.get_by_role('button', name='Open research artifact').click()
+                    expect(artifact).to_contain_text('Synthetic local acceptance result')
+                    self.assertGreater(artifact.bounding_box()['x'], composer.bounding_box()['x'] + composer.bounding_box()['width'])
+                    expect(composer).to_have_value('Keep my draft')
+                    artifact.locator('article p').evaluate('(node) => document.getSelection().selectAllChildren(node)')
+                    page.get_by_role('button', name='Ask agent about selection').click()
+                    self.assertIn('> Synthetic local acceptance result\n\nKeep my draft', composer.input_value())
+                    composer.fill('Keep my draft')
+                    page.reload()
+                    expect(artifact).to_contain_text('Synthetic local acceptance result')
+                    expect(composer).to_have_value('Keep my draft')
+                    page.get_by_role('button', name='Close artifact').click()
                     with page.expect_download() as started:
                         download.click()
                     self.assertTrue(started.value.suggested_filename.endswith('.md'))
@@ -470,11 +548,9 @@ class SessionUIAcceptance(unittest.TestCase):
                             expect(log).to_contain_text("First resumable conversation marker")
                             expect(page.get_by_label("Message your assistant")).to_be_disabled()
                             button("Restore chat").click()
-                            expect(selector.locator("option")).to_have_count(1)
-                            expect(selector.locator("option")).to_have_text("No archived chats")
-                            button("Show active chats").click()
-                            expect(selector).to_be_enabled()
-                            selector.select_option(first_id)
+                            expect(selector).to_have_value(first_id)
+                            expect(page.get_by_label("Message your assistant")).to_be_enabled()
+                            self.assertIn(first_id, page.url)
                             expect(log).to_contain_text("First resumable conversation marker")
                             self.assertEqual(len(calls), 2, "Session management must not call the model")
 

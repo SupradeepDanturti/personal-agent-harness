@@ -1,10 +1,43 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { ArtifactEditor } from "./ArtifactEditor";
+import { useResource } from "../../hooks/useResource";
+import "./report.css";
 import type { Api, Item } from "../../api/client";
-import { workspaceUrl } from "../../app/navigation";
+import { workspaceUrl, type Navigate } from "../../app/navigation";
 import { Button } from "../../components/controls";
 import { list, obj, txt } from "../../lib/format";
 
-export function ReportDownload({ api, path }: { api: Api; path: string }) {
+export const OpenReport = createContext<((path: string) => void) | null>(null);
+
+export function ArtifactPanel({ api, path, close, navigate }: { api: Api; path: string; close: () => void; navigate: Navigate }) {
+  const file = useResource(api, "/files/read?path=" + encodeURIComponent(path));
+  const panel = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = panel.current!;
+    const compact = matchMedia("(max-width: 1120px)");
+    function display() {
+      element.close();
+      if (compact.matches) element.showModal();
+      else element.show();
+    }
+    display();
+    compact.addEventListener("change", display);
+    return () => { compact.removeEventListener("change", display); element.close(); };
+  }, []);
+  return <dialog ref={panel} className="report-panel" aria-label="Research artifact"
+    onCancel={event => { event.preventDefault(); close(); }}
+    onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); close(); } }}>
+    <header><strong>{path.startsWith("reports/workflow-") ? "Research report" : path.split("/").pop()}</strong><ReportDownload api={api} path={path} inPanel />
+      <button type="button" aria-label="Close artifact" onClick={close}>×</button>
+    </header>
+    {file.loading ? <p role="status">Opening artifact…</p> : file.error ?
+      <div role="alert">{file.error} <button onClick={() => void file.reload()}>Retry</button></div> :
+      <ArtifactEditor api={api} path={path} initial={txt(file.data.content)} sha={txt(file.data.sha256)} close={close} navigate={navigate} />}
+  </dialog>;
+}
+
+export function ReportDownload({ api, path, inPanel = false }: { api: Api; path: string; inPanel?: boolean }) {
+  const open = useContext(OpenReport);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const download = async () => {
@@ -13,7 +46,7 @@ export function ReportDownload({ api, path }: { api: Api; path: string }) {
     try {
       const report = await api(`/files/read?path=${encodeURIComponent(path)}`);
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([txt(report.content)], { type: "text/markdown;charset=utf-8" }));
+      link.href = URL.createObjectURL(new Blob([txt(report.content)], { type: "text/plain;charset=utf-8" }));
       link.download = path.split("/").pop() || "research.md";
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -24,7 +57,10 @@ export function ReportDownload({ api, path }: { api: Api; path: string }) {
     }
   };
   return <div className="button-row">
-    <Button label="Download Markdown report" isDisabled={busy} onClick={() => void download()} />
+    {!inPanel && open && <button type="button" className="report-card" aria-label="Open research artifact" onClick={() => open(path)}>
+      <span>{path.endsWith(".html") ? "HTML" : "MD"}</span><strong>{path.startsWith("reports/workflow-") ? "Research report" : path.split("/").pop()}</strong><span aria-hidden="true">›</span>
+    </button>}
+    <Button label={inPanel ? "Download" : path.endsWith(".html") ? "Download HTML report" : "Download Markdown report"} isDisabled={busy} onClick={() => void download()} />
     {error && <span role="alert">{error}</span>}
   </div>;
 }

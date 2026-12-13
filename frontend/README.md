@@ -43,8 +43,30 @@ and a writer. The researchers and verifier can search the public web. The
 writer uses their results. Each stage uses the configured model budget.
 The chat stays available while the team works. Open **View research workflow**
 to see progress, cancel, or retry failed stages. Once the team finishes, use
-**Download Markdown report** in chat or Workflows. The same file is in the
+the **Research report** card in chat or Workflows to read the artifact beside
+the conversation. The address preserves the open panel across reloads.
+Use **Download Markdown report** to save a copy. The same file is in the
 workspace's `reports` folder.
+
+Ask for an HTML report in the original request or follow up on a completed
+report with “Write it in HTML”. A conversion workflow reads the saved Markdown,
+checks the source version and renders a separate HTML file locally. It uses
+the full report and makes no additional model calls. Reply to the original
+research acknowledgment to select a specific earlier report.
+
+## Editing and discussing artifacts
+
+Open a saved Markdown or HTML file from Files or follow a workspace-relative
+link in a chat. Use **Edit** for source text, **Preview** to inspect the draft,
+and **Save changes** to update the file. Drafts stay in this browser tab until
+saved or discarded. A version check blocks a stale panel from overwriting
+newer contents. Download retrieves the saved file.
+
+Select text and choose **Ask agent about selection** to add a quote and its
+file path to the current chat draft. From Files and Workflows the destination
+is Main chat. Review the draft and send it when ready. Static HTML previews
+allow inline styles and embedded raster images. Scripts, active forms,
+external resources and navigation are disabled inside the preview.
 
 ```text
 src/

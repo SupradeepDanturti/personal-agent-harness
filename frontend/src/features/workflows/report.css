@@ -1,0 +1,31 @@
+.workspace-shell .workspace-stage.with-artifact { grid-template-columns: minmax(0,1fr) min(43vw,760px); }
+.with-artifact .workspace-chat-actions { display: none; }
+.report-card { display: flex; gap: 12px; align-items: center; text-align: left; border: 1px solid var(--ws-line); border-radius: 12px; padding: 12px; color: var(--ws-text); background: var(--ws-card); cursor: pointer; flex: 1 1 220px; }
+.report-card:hover { border-color: var(--ws-accent); }
+.report-card span:first-child { padding: 8px 5px; background: var(--ws-hover); border-radius: 5px; font: bold 12px monospace; }
+.report-card span:last-child { margin-left: auto; font-size: 21px; }
+.report-panel[open] { position: static; display: flex; flex-direction: column; width: 100%; height: 100%; max-height: none; max-width: none; min-height: 0; min-width: 0; margin: 0; padding: 0; border: none; border-left: 1px solid var(--ws-line); color: var(--ws-text); background: var(--ws-card); }
+.report-panel header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--ws-line); font-size: 14px; }
+.report-panel header strong { margin-right: auto; }
+.report-panel header > button { background: transparent; color: inherit; font-size: 25px; border: 0; padding: 4px 10px; cursor: pointer; }
+.report-panel article { padding: clamp(18px, 3vw, 44px); font-size: 15px; line-height: 1.65; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain; }
+.report-panel article :is(p,ul,ol,table,blockquote) { margin: 0 0 1em; }
+.report-panel article :is(ul,ol) { padding-left: 1.35em; }
+.report-panel article h1 { font: 600 1.85em/1.2 Georgia,serif; margin: 0 0 1em; }
+.report-panel article :is(h2,h3) { font-size: 1.25em; line-height: 1.3; margin: 1.6em 0 .65em; }
+.report-panel article a { color: var(--ws-accent); text-decoration: underline; }
+.report-panel article :is(table,pre) { display: block; overflow-x: auto; max-width: 100%; }
+.report-panel article :is(td,th) { padding: 8px; vertical-align: top; border: 1px solid var(--ws-line); min-width: 95px; font-size: 13px; }
+.report-panel article th { background: var(--ws-panel); }
+@media (max-width: 1120px) {
+  .workspace-shell .workspace-stage.with-artifact { grid-template-columns: minmax(0,1fr); }
+  .report-panel[open] { position: fixed; inset: 0 0 0 auto; width: min(100%,640px); height: 100dvh; }
+  .report-panel::backdrop { background: #0005; }
+}
+.artifact-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--ws-line); }
+.artifact-tools button { border: 1px solid var(--ws-line); background: var(--ws-panel); color: var(--ws-text); padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.artifact-tools .artifact-quote { background: var(--ws-accent); color: white; }
+.artifact-tools small { color: var(--ws-muted); }
+.artifact-tools [role=alert], .report-panel header strong { overflow-wrap: anywhere; }
+.report-panel .artifact-source, .report-panel .artifact-html { flex: 1; min-height: 0; width: 100%; border: none; background: white; }
+.report-panel .artifact-source { resize: none; padding: 20px; background: var(--ws-card); color: var(--ws-text); font: 14px/1.6 monospace; }
