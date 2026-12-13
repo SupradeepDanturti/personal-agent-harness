@@ -7,6 +7,7 @@ from harness.agents.workflows import validate_workflow, workflow_task_id
 from harness.knowledge.index import initialize_knowledge, forget_knowledge, invalidate_knowledge
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
+from harness.persistence.chat_attachments import initialize_chat_attachments, ChatAttachments
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
 
@@ -99,6 +100,7 @@ class LocalStore:
             CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
             initialize_sessions(self.db)
             initialize_chat_turns(self.db)
+            initialize_chat_attachments(self.db)
             initialize_message_reactions(self.db)
             initialize_documents(self.db)
             initialize_knowledge(self.db)
@@ -223,6 +225,7 @@ class LocalStore:
             MemoryDocuments(self).invalidate(['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])],phrases,retired_sources=['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])])
             forget_knowledge(self.db, m, phrases, m['sourceIds'] if include_source_messages else ())
             self.db.execute('UPDATE chat_turns SET context=NULL WHERE context IS NOT NULL')
+            ChatAttachments(self).forget_claims(phrases)
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_templates'").fetchone():
                 from harness.agents.templates import WorkflowTemplates
                 WorkflowTemplates(self).forget_claims(phrases)

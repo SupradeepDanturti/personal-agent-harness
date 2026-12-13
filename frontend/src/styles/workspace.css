@@ -315,3 +315,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .chat-search-results button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
 .composer-reply { display: flex; justify-content: space-between; gap: 12px; padding: 8px; overflow-wrap: anywhere; }
 .message[data-highlighted] { outline: 2px solid var(--ws-muted); outline-offset: 3px; }
+
+.composer-attachment-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 8px; }
+.composer-attachment-actions small { width: 100%; color: var(--ws-muted); }
+.composer-attachments { min-width: 0; }
+.composer-attachments ul { padding: 4px 8px; list-style: none; margin: 0; }
+.composer-attachments li { display: flex; gap: 8px; align-items: start; margin: 4px 0; }
+.composer-attachments details { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.composer-attachments pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; }
+.workspace-attachment-picker { min-width: 0; margin: 8px; max-height: 220px; overflow: auto; }
+.workspace-attachment-picker input { max-width: 100%; box-sizing: border-box; }
+.message-attachments { overflow-wrap: anywhere; }

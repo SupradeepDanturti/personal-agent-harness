@@ -27,6 +27,8 @@ def initialize_chat_turns(db):
 
     if 'reply_to_message_id' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
         db.execute('ALTER TABLE chat_turns ADD COLUMN reply_to_message_id TEXT')
+    if 'attachment_ids' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
+        db.execute("ALTER TABLE chat_turns ADD COLUMN attachment_ids TEXT NOT NULL DEFAULT '[]'")
 
 
 class ChatTurns:
@@ -42,7 +44,13 @@ class ChatTurns:
         if row['reply_to_message_id']:
             try: reply = self.sessions.message(row['session_id'], row['reply_to_message_id'])
             except ValueError: pass
-        return dict(replyToMessageId=row['reply_to_message_id'], replyTo=reply, id=row['id'], sessionId=row['session_id'], status=row['status'],
+        from harness.persistence.chat_attachments import ChatAttachments
+        attachment_ids = json.loads(row['attachment_ids'])
+        attachments = []
+        for identifier in attachment_ids:
+            try: attachments.append(ChatAttachments(self.store).metadata(row['session_id'], identifier))
+            except ValueError: attachments.append(dict(id=identifier, unavailable=True))
+        return dict(attachmentIds=attachment_ids, attachments=attachments, replyToMessageId=row['reply_to_message_id'], replyTo=reply, id=row['id'], sessionId=row['session_id'], status=row['status'],
                     userMessageId=row['user_message_id'], assistantMessageId=row['assistant_message_id'],
                     runId=row['run_id'], error=row['error'],
                     context=json.loads(row['context']) if row['context'] else None,
@@ -79,24 +87,28 @@ class ChatTurns:
         row = self.db.execute('SELECT content FROM messages WHERE id=?', (message_id,)).fetchone()
         return row[0] if row else None
 
-    def accept(self, identifier, session_id, message, reply_to_message_id=None):
+    def accept(self, identifier, session_id, message, reply_to_message_id=None, attachment_ids=None):
         if not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', identifier):
             raise ValueError('Invalid chat request ID')
+
+        from harness.persistence.chat_attachments import ChatAttachments
+        attachment_ids = [] if attachment_ids is None else attachment_ids
 
         def work():
             existing = self.get(identifier)
             if existing:
                 if (existing['sessionId'] != session_id or self.message_content(existing['userMessageId']) != message
-                        or existing['replyToMessageId'] != reply_to_message_id):
+                        or existing['replyToMessageId'] != reply_to_message_id or existing['attachmentIds'] != attachment_ids):
                     raise ValueError('Chat request ID already belongs to another message')
                 return existing
             self.sessions.active(session_id)
+            ChatAttachments(self.store).validate_ids(session_id, attachment_ids)
             if reply_to_message_id is not None: self.sessions.message(session_id, reply_to_message_id)
             user_message = self.store.add_message('user', message, run_id=identifier, session_id=session_id)
             now = now_ms()
             self.db.execute('''INSERT INTO chat_turns
-                (id,session_id,status,user_message_id,created_at,updated_at,reply_to_message_id) VALUES (?,?,'queued',?,?,?,?)''',
-                (identifier, session_id, user_message['id'], now, now, reply_to_message_id))
+                (id,session_id,status,user_message_id,created_at,updated_at,reply_to_message_id,attachment_ids) VALUES (?,?,'queued',?,?,?,?,?)''',
+                (identifier, session_id, user_message['id'], now, now, reply_to_message_id, json.dumps(attachment_ids)))
             return self.get(identifier)
 
         return self.store._tx(work)

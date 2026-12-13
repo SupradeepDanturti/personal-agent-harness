@@ -27,6 +27,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
             if re.fullmatch(r'/memory-documents/[^/]+',route): return JSONResponse(runtime.documents.read(id_))
             if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key)})
+            attachment_match = re.fullmatch(r'/chat-sessions/([^/]+)/attachments/([^/]+)', route)
+            if attachment_match:
+                attachment = await runtime.chat_attachments.resolve(*attachment_match.groups(), runtime.workspace, runtime.check_memory_file)
+                return JSONResponse({**{key: value for key,value in attachment.items() if key != 'content'}, 'preview': attachment['content'][:800]})
             if re.fullmatch(r'/chat-sessions/[^/]+/search',route):
                 return JSONResponse(runtime.chats.search(id_, query.get('q')))
             message_match = re.fullmatch(r'/chat-sessions/([^/]+)/messages/([^/]+)', route)
@@ -126,6 +130,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 runtime.privacy_epoch+=1
                 await runtime.project_memory()
                 return JSONResponse({**document,'projectionPending':bool(runtime.store.get_setting('memoryProjectionStale'))},201)
+            if re.fullmatch(r'/chat-sessions/[^/]+/attachments',route):
+                return JSONResponse(await runtime.chat_attachments.create(id_, body, runtime.workspace, runtime.check_memory_file),201)
             if route == '/chat-sessions': return JSONResponse(runtime.chats.create(body),201)
             reaction_match = re.fullmatch(r'/chat-sessions/([^/]+)/messages/([^/]+)/reaction', route)
             if reaction_match:
@@ -264,6 +270,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.update_goal(id_, {k: body[k] for k in ('title', 'status', 'steps') if k in body}))
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
+            attachment_match = re.fullmatch(r'/chat-sessions/([^/]+)/attachments/([^/]+)', route)
+            if attachment_match: return JSONResponse(runtime.chat_attachments.remove(*attachment_match.groups()))
             if re.fullmatch(r'/context-import-sources/[^/]+', route):
                 runtime.context_imports.forget(id_)
                 runtime.privacy_epoch += 1
