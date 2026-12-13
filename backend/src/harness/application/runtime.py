@@ -416,8 +416,6 @@ class Runtime:
             if action == 'update':
                 if args.get('status') == 'completed' or any(s.get('status') == 'completed' for s in self.steps(args.get('steps'))): raise ValueError('Goal completion requires supporting evidence')
                 patch = {k: v for k, v in args.items() if k not in ('action', 'id')}
-                unknown = set(patch) - {'title', 'description', 'status', 'steps'}
-                if unknown: raise ValueError(f'Unsupported goal fields: {sorted(unknown)}')
                 return self.store.update_goal(text(args.get('id')), patch)
             return {'goals': self.store.list_goals()}
         if operation == 'complete_goal_step':

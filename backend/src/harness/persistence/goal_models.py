@@ -1,7 +1,7 @@
 """What a goal may contain. Every rule about goal values is defined here."""
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 def not_blank(value):
@@ -63,3 +63,14 @@ class GoalPatch(BaseModel):
         if not self.model_fields_set:
             raise ValueError('no goal fields to change')
         return self
+
+
+def validate_goal(model, data):
+    """Validate and report the first problem as a short ValueError that does not repeat the input."""
+    try:
+        return model.model_validate(data)
+    except ValidationError as error:
+        problem = error.errors()[0]
+        field = '.'.join(str(part) for part in problem['loc'])
+        reason = 'unsupported value' if problem['type'] == 'literal_error' else problem['msg']
+        raise ValueError(f'Invalid goal{" " + field if field else ""}: {reason}') from None

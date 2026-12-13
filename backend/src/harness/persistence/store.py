@@ -9,6 +9,7 @@ from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAUL
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
+from harness.persistence.goal_models import Goal, GoalPatch, validate_goal
 
 def _now(): return int(time.time()*1000)
 def _id(): return str(uuid.uuid4())
@@ -588,33 +589,18 @@ class LocalStore:
             'SELECT * FROM events ORDER BY created_at DESC,rowid DESC LIMIT ?', max(1, min(1000, limit)))]
 
     def create_goal(self,input):
-        title=_req(input['title'],'Goal title',200); steps=input.get('steps',[]); self._validate_steps(steps)
-        now=_now(); id=_id(); self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(id,title,input.get('description',''),'active',canonical_json(steps),now,now)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+        title=input['title']; now=_now()
+        goal=validate_goal(Goal,dict(id=_id(),title=title.strip() if isinstance(title,str) else title,
+            description=input.get('description',''),status='active',steps=input.get('steps',[]),createdAt=now,updatedAt=now)).model_dump()
+        self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(goal['id'],goal['title'],goal['description'],goal['status'],canonical_json(goal['steps']),now,now)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(goal['id'],)).fetchone())
     def _goal(self,r): return dict(id=r['id'],title=r['title'],description=r['description'],status=r['status'],steps=json.loads(r['steps']),createdAt=r['created_at'],updatedAt=r['updated_at'])
     def list_goals(self): return [self._goal(r) for r in self._rows('SELECT * FROM goals ORDER BY updated_at DESC')]
     def update_goal(self,id,patch):
         r=self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone()
         if not r: raise ValueError('Goal not found')
-        if not patch: raise ValueError('No goal fields to change')
-        unknown=set(patch)-{'title','description','status','steps'}
-        if unknown: raise ValueError(f'Unsupported goal fields: {sorted(unknown)}')
-        current_goal = self._goal(r)
-        n={**current_goal,**patch}; self._validate_title(n['title']); self._validate_description(n['description']); self._validate_steps(n['steps'])
-        if n['status'] not in ('active','paused','completed','cancelled'): raise ValueError('Invalid goal status')
+        changes=validate_goal(GoalPatch,patch).model_dump(exclude_unset=True)
+        n=validate_goal(Goal,{**self._goal(r),**changes}).model_dump()
         self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
-    def _validate_title(self, title):
-        _req(title,'Goal title',200)
-    def _validate_description(self, description):
-        # Empty text is allowed: a goal can have no description.
-        if not isinstance(description,str): raise ValueError('Goal description must be text')
-    def _validate_steps(self,steps):
-        if not isinstance(steps,list) or len(steps)>100: raise ValueError('Invalid goal steps')
-        ids=set()
-        for step in steps:
-            if not isinstance(step,dict): raise ValueError('Invalid goal step')
-            sid=_req(step.get('id'),'Step ID',200); _req(step.get('title'),'Step title',1000)
-            if sid in ids or step.get('status') not in ('pending','running','completed','blocked'): raise ValueError('Invalid goal step')
-            ids.add(sid)
     def reserve_usage(self,run_id,limit,reserve_tokens):
         if type(limit) is not int or limit<0 or type(reserve_tokens) is not int or reserve_tokens<1: raise ValueError('Invalid token budget')
         def work():

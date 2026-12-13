@@ -40,8 +40,8 @@ class GoalEditTests(OfflineAsyncCase):
 
     async def test_bad_edits_are_rejected_by_both_routes(self):
         goal = self.make_goal()
-        cases = [({}, 'No goal fields'), ({'titel': 'Typo'}, 'Unsupported'),
-                 ({'description': None}, 'must be text'), ({'description': 123}, 'must be text')]
+        cases = [({}, 'no goal fields'), ({'titel': 'Typo'}, 'titel'),
+                 ({'description': None}, 'description'), ({'description': 123}, 'description')]
         for patch, message in cases:
             with self.subTest(route='agent', patch=patch), self.assertRaisesRegex(ValueError, message):
                 await self.runtime.operate('goals', {'action': 'update', 'id': goal['id'], **patch})
@@ -85,3 +85,17 @@ class GoalEditTests(OfflineAsyncCase):
         status, body = await self.request('/goals/missing', {'title': 'New'}, 'PATCH')
         self.assertGreaterEqual(status, 400)
         self.assertRegex(body['error'], 'Goal not found')
+
+    async def test_invalid_new_goals_are_not_saved(self):
+        step = {'id': 'a', 'title': ' ', 'status': 'pending'}
+        for data in ({'title': 'T', 'description': None}, {'title': '  '}, {'title': 'T', 'steps': [step]}):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, 'Invalid goal'):
+                self.runtime.store.create_goal(data)
+        self.assertEqual(self.runtime.store.list_goals(), [])
+
+    async def test_bad_step_status_gives_a_short_bad_request(self):
+        goal = self.make_goal()
+        steps = [{'id': 'a', 'title': 'Private step text', 'status': 'done'}]
+        status, body = await self.request(f"/goals/{goal['id']}", {'steps': steps}, 'PATCH')
+        self.assertEqual(status, 400)
+        self.assertEqual(body['error'], 'Invalid goal steps.0.status: unsupported value')
