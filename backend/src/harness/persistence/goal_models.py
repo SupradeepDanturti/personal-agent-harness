@@ -1,0 +1,65 @@
+"""What a goal may contain. Every rule about goal values is defined here."""
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def not_blank(value):
+    if not value.strip():
+        raise ValueError('must not be blank')
+    return value
+
+
+class GoalStep(BaseModel):
+    """One item in a goal's to-do list."""
+    model_config = ConfigDict(extra='allow', strict=True)   # completed steps also carry `result`
+
+    id: str = Field(max_length=200)
+    title: str = Field(max_length=1000)
+    status: Literal['pending', 'running', 'completed', 'blocked']
+
+    @field_validator('id', 'title')
+    @classmethod
+    def text_is_not_blank(cls, value):
+        return not_blank(value)
+
+
+class Goal(BaseModel):
+    """A whole goal. All rules about its values live here."""
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    id: str
+    title: str = Field(max_length=200)
+    description: str
+    status: Literal['active', 'paused', 'completed', 'cancelled']
+    steps: list[GoalStep] = Field(max_length=100)
+    createdAt: int
+    updatedAt: int
+
+    @field_validator('title')
+    @classmethod
+    def title_is_not_blank(cls, value):
+        return not_blank(value)
+
+    @field_validator('steps')
+    @classmethod
+    def step_ids_are_unique(cls, steps):
+        if len({step.id for step in steps}) != len(steps):
+            raise ValueError('step IDs must be unique')
+        return steps
+
+
+class GoalPatch(BaseModel):
+    """What an edit may change. Goal checks the values after merging."""
+    model_config = ConfigDict(extra='forbid')
+
+    title: Any = None
+    description: Any = None
+    status: Any = None
+    steps: Any = None
+
+    @model_validator(mode='after')
+    def is_not_empty(self):
+        if not self.model_fields_set:
+            raise ValueError('no goal fields to change')
+        return self
