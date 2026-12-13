@@ -51,7 +51,7 @@ jobs:
         run: uv run --locked --directory backend python -u -m tests.ui_sessions_acceptance
       - name: Exercise chat commands, dictation and references
         working-directory: .
-        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance
+        run: uv run --locked --directory backend python -u -m unittest tests.ui_composer_acceptance tests.ui_chat_references_acceptance tests.ui_chat_attachments_acceptance
       - name: Exercise agent-created projects and scoped discussions
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_projects_acceptance

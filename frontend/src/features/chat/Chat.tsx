@@ -6,6 +6,7 @@ import { ApiError, type Api, type Item } from "../../api/client";
 import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
+import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
 import { Commands } from "./Commands";
@@ -103,6 +104,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const messageRequestVersion = useRef(0);
   const scrollToEnd = useRef(true);
   const { messages, hasMore, nextBefore } = messagePage;
+  const attachments = useChatAttachments(api, selected, messagePage);
   const current = sessions.find((session) => session.id === selected);
   const unresolvedTarget = Boolean(messageId && !messages.some((message) => message.id === messageId));
   const readOnly = current?.archived === true;
@@ -124,6 +126,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
         || messages.some((message) => message.role === "user" && message.runId === requestDraft.value)) {
       editDraft();
       replyDraft.write();
+      attachments.clear();
     }
   }, [loadedSelection, selected, turns, messages, requestDraft.value]);
 
@@ -313,15 +316,15 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
     finally { if (valid()) { operation.current = false; setBusy(false); } }
   };
   const send = () => {
-    const message = input.trim();
-    if (!message || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
+    const message = input.trim() || (attachments.ids.length ? "Please review the attached files." : "");
+    if (!message || !attachments.ready || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
     void run(async (valid) => {
       composerFocus.current = { sessionId: selected, origin: document.activeElement };
       const requestId = requestDraft.value ?? crypto.randomUUID();
       requestDraft.write(requestId);
       let accepted: Item;
       try {
-        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
+        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, attachmentIds: attachments.ids, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
         if (accepted.id !== requestId || accepted.sessionId !== selected) throw new Error("Unexpected reply from the workspace.");
       } catch (error) {
         if (!valid()) return;
@@ -336,6 +339,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
       if (!valid()) return;
       editDraft();
       replyDraft.write();
+      attachments.clear();
       scrollToEnd.current = true;
       setTurns((previous) => [...previous.filter((turn) => turn.id !== accepted.id), accepted]);
       refresh();
@@ -481,6 +485,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
                       <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
                   </div>
                   {Boolean(message.research) && <ResearchReport api={api} research={obj(message.research)} />}
+                  {list(turn, "attachments").length > 0 && <ul className="message-attachments" aria-label="Message attachments">{list(turn, "attachments").map((attachment) => <li key={txt(attachment.id)}>{attachment.unavailable ? "Attachment no longer available" : `${txt(attachment.name)} (${Number(attachment.size)} bytes)`}</li>)}</ul>}
                   {turn.status === "running" && <div className="message-turn-status">In progress</div>}
                   {turn?.status === "queued" && <div className="message-turn-status">
                     <span>Queued</span>
@@ -508,6 +513,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
         </div>
         <div className="composer-dock">
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
+            <ComposerAttachments api={api} sessionId={selected} disabled={disabled || !selected || readOnly} attachments={attachments} onEdit={() => requestDraft.write()} />
             {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
             <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || readOnly || unresolvedTarget} rows={2} maxLength={12000} placeholder={readOnly ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
@@ -516,9 +522,9 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
                 findMessage={() => messageSearch.current?.focus()} />
               <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
-              {input && <Button label="Discard draft" variant="secondary" isDisabled={disabled} onClick={() => { editDraft(); replyDraft.write(); }} />}
+              {(input || attachments.ids.length > 0) && <Button label="Discard draft" variant="secondary" isDisabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }} />}
               {runningTurn && <Button label="Cancel reply" variant="secondary" isDisabled={disabled} onClick={() => cancelTurn(runningTurn)} />}
-              <Button label="Send message" variant="primary" isDisabled={disabled || !input.trim() || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send} />
+              <Button label="Send message" variant="primary" isDisabled={disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send} />
             </div>
           </form>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>

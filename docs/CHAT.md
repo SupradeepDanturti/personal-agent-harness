@@ -22,3 +22,12 @@ the browser's speech recognition service, which may process audio remotely.
 Review and edit the transcript before inserting it at the current selection.
 The app stores no audio. Sending remains a separate action. Browser support,
 microphone permissions and network availability may limit recognition.
+## Attachments
+
+Attach file accepts UTF-8 text, Markdown (`.md` or `.markdown`), CSV and JSON. Attach workspace file browses the confined workspace. Up to three files may accompany a turn, with an 8 KiB combined limit; empty files, binary text and other formats are rejected. Selected contents enter that turn as untrusted quoted data, without a host path. File selection prepares a reference but never sends a chat message. Removing a reference leaves typed text intact. An attachment-only Send uses the explicit prompt "Please review the attached files."
+
+Uploads use idempotent request IDs and server-managed, conversation-scoped references. Drafts and durable turns retain only `attachmentIds`; browser storage contains no file contents or previews. The server validates reference ownership and total size before accepting a turn. Workspace references bind a SHA-256 digest and are read again at dispatch; a changed or inaccessible source fails explicitly rather than substituting another revision. Retry and restart keep the original reference identity. Forgotten exact claims and deleted source messages remove matching attachment copies. Unused files can be removed from their draft. The workspace retains at most 1,000 attachment references.
+
+The immediate chat turn and its research stages revalidate the selected references at dispatch. Unrelated background tasks do not receive attachments.
+
+Attachment preparation uses authenticated `POST /api/chat-sessions/{sessionId}/attachments` with `{requestId,name,content}` for local text or `{requestId,path}` for a confined workspace file. The scoped `GET .../attachments/{attachmentId}` revalidates the source and provides a bounded text preview; `DELETE` removes its retained copy. `POST /api/chat-turns` accepts `attachmentIds`. Turn reads expose the same IDs and current metadata, with an explicit unavailable state after removal.

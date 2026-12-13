@@ -78,7 +78,7 @@ class ChatResearch:
             workflow_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL UNIQUE)''')
 
     def origin(self, workflow_id):
-        return self.db.execute('''SELECT t.session_id, t.user_message_id FROM chat_research r
+        return self.db.execute('''SELECT r.turn_id, t.session_id, t.user_message_id FROM chat_research r
             JOIN chat_turns t ON t.id=r.turn_id WHERE r.workflow_id=?''', (workflow_id,)).fetchone()
 
     def context(self, origin):

@@ -9,6 +9,7 @@ from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAUL
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
 from harness.knowledge.projects import initialize_projects, invalidate_projects, GoalDetails, label, description
 from harness.persistence.discovery import initialize_discovery, forget_discovery
+from harness.persistence.chat_attachments import initialize_chat_attachments, ChatAttachments
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
 
@@ -101,6 +102,7 @@ class LocalStore:
             CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
             initialize_sessions(self.db)
             initialize_chat_turns(self.db)
+            initialize_chat_attachments(self.db)
             initialize_message_reactions(self.db)
             initialize_documents(self.db)
             initialize_discovery(self.db)
@@ -231,6 +233,7 @@ class LocalStore:
             invalidate_projects(self.db)
             forget_knowledge(self.db, m, phrases, m['sourceIds'] if include_source_messages else ())
             self.db.execute('UPDATE chat_turns SET context=NULL WHERE context IS NOT NULL')
+            ChatAttachments(self).forget_claims(phrases)
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_templates'").fetchone():
                 from harness.agents.templates import WorkflowTemplates
                 WorkflowTemplates(self).forget_claims(phrases)
