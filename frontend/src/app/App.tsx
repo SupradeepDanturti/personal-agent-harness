@@ -115,7 +115,7 @@ export function App() {
             {connectionError&&<div className="error" role="alert">{connectionError}</div>}
             <TextInput label="Workspace access token" type="password" value={draft} isDisabled={connecting} onChange={setDraft} placeholder="Enter your private access token"/>
             <Button label="Connect workspace" variant="primary" isDisabled={connecting||!draft.trim()} onClick={connect}/>
-            {connecting&&<span role="status">ConnectingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</span>}
+            {connecting&&<span role="status">Connecting…</span>}
           </form>
           <small>Your token stays in this tab's session. Disconnect to remove it.</small>
         </div>

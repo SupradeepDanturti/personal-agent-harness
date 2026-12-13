@@ -183,7 +183,7 @@ class SessionRuntimeTests(OfflineAsyncCase):
         self.assertEqual(self.runtime.store.get_workflow(workflow['id'])['nodes'][0]['role'],'Evidence researcher')
 
     async def test_template_catalog_is_read_only_bounded_and_forget_removes_private_instructions(self):
-        phrase='Private "MontrÃ©al" claim'
+        phrase='Private "Montréal" claim'
         template=self.runtime.templates.save({'name':'Sourced team','specialists':[
             {'role':'Researcher','prompt':phrase}, {'role':'Reviewer','prompt':'Verify sources'}]})
         catalogue=await self.runtime.operate('workflow_templates',{},read_only=True)
