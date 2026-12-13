@@ -95,6 +95,7 @@ class GatewayQueueTest(unittest.TestCase):
                             time.sleep(0.05)
                         self.assertEqual(result['status'], 'succeeded', result)
                         self.assertEqual(result['modelId'], 'litellm:'+aliases[idx])
+                        self.assertEqual(result['context']['reportedModel'], aliases[idx])
                         self.assertEqual(bool(result['assistantMessageId']), bool(idx))
                     self.assertEqual(calls, aliases)
             finally:

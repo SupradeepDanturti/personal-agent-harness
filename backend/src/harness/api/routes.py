@@ -22,6 +22,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
         if path == '/oauth/google/callback':
             await runtime.google.complete_auth(query.get('code', ''), query.get('state', ''))
             return Response('Google connected. Return to the assistant Connections tab.', media_type='text/plain')
+        if (route == '/model-accounts' and method == 'GET') or (route in ('/model-accounts/chatgpt', '/model-accounts/opencode') and method == 'POST'):
+            from harness.integrations.models import manage_accounts
+            result = await manage_accounts(method, route.removeprefix('/model-accounts'), body)
+            return JSONResponse(result, headers={'Cache-Control':'no-store'})
         if method == 'GET':
             if route == '/models':
                 from harness.integrations.models import catalog

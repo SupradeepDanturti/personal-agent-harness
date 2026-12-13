@@ -6,6 +6,9 @@ services:
       context: .
       target: runtime
     init: true
+    depends_on:
+      model-accounts:
+        condition: service_healthy
     env_file:
       - path: .docker.env
         required: false
@@ -17,6 +20,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - assistant-state:/data/.assistant
+      - model-socket:/run/harness-models:ro
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,size=268435456
@@ -27,6 +31,30 @@ services:
     mem_limit: 2g
     cpus: 2
     restart: unless-stopped
+
+  model-accounts:
+    build: ./gateway
+    image: personal-agent-harness:model-accounts
+    init: true
+    entrypoint: ["python", "-m", "uvicorn", "accounts:app", "--uds", "/run/harness-models/service.sock", "--no-access-log"]
+    volumes:
+      - model-socket:/run/harness-models
+      - model-credentials:/tokens
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=134217728
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.Client(transport=httpx.HTTPTransport(uds='/run/harness-models/service.sock')).get('http://localhost/accounts').raise_for_status()"]
+      interval: 30s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 5s
 
   acceptance:
     profiles: [test]
@@ -50,3 +78,5 @@ services:
 
 volumes:
   assistant-state:
+  model-socket:
+  model-credentials:

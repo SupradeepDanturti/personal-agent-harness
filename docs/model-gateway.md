@@ -1,8 +1,13 @@
-# Optional model gateway
+# Model accounts and optional external gateway
 
-The harness can use one isolated LiteLLM Proxy for OpenCode Console, ChatGPT subscription models, and other LiteLLM providers. The base Compose deployment is unchanged. Python 3.10+ and Docker Compose v2 are required for this optional setup.
+## Connect from chat
 
-The overlay sets the app's `LITELLM_BASE_URL=http://model-gateway:4000/v1` and `LITELLM_API_KEY` to a generated gateway key. The proxy exposes OpenAI-compatible `GET /v1/models` and `POST /v1/chat/completions`, including streaming and tool calls. Its model list contains configured aliases such as `opencode-<model-id>` and `chatgpt-<model-id>`. The host endpoint is `http://127.0.0.1:4000/v1`.
+In the Docker app, open the model menu beside the send button and choose **Connect models**. No setup script is needed.
+
+- **ChatGPT**. Select **Sign in with ChatGPT**. Open the OpenAI verification link, enter the code shown in the app and authorize access. The dialog checks for completion. Device login must be enabled for your ChatGPT account or workspace. Only enter a code you requested yourself, on the OpenAI verification page. A supported Codex model and subscription are required.
+- **OpenCode**. Open Console from the dialog. In Account, create a personal API key and paste it into the masked field in the app. The service checks access against the authenticated Console API and lists compatible tool-enabled chat models from the workspace. OpenCode Go and paid credits are labeled separately. Credit models can incur usage charges.
+
+Close the dialog and select a connected model. **Disconnect** removes that provider's local credentials. Revoke the key or session on the provider's website to invalidate access there. The workspace owner controls shared account connections. Credentials persist in the private Docker volume named `model-credentials`. Protect that volume and its backups. The app communicates with the account service over a dedicated Unix socket. No account service port is published. A standalone Python server without that socket can still use native models or an external proxy.
 
 ## Choose a model
 
@@ -10,7 +15,11 @@ Open the model picker in the composer. Choose **Connect models** and then **Refr
 
 Gateway chat supports ordinary replies, reaction-only replies and function tools. Native GPT-6 Luna handles hosted research, specialist workflows, semantic history searches and model schedules. Select it explicitly for those features. An unavailable gateway choice blocks sending until you choose an available model or reconnect. Saved Markdown reports can still be converted to HTML locally.
 
-## Configure providers
+## Optional standalone LiteLLM proxy
+
+The instructions below are for administrators running a separate proxy. They use an independent credential volume. Normal Docker app sign-in uses the dialog above.
+
+The optional overlay sets the app's `LITELLM_BASE_URL` and `LITELLM_API_KEY` for that proxy. Its host endpoint is `http://127.0.0.1:4000/v1`.
 
 Run from the repository root. In WSL or Linux use `python3` in place of `python`. Setup prompts for credentials without echoing them and writes only ignored `.model-gateway.env` and `.model-gateway/config.json`. It never imports credentials from OpenCode, Codex, browsers, or your home directory. Keep the generated environment file private; on Windows restrict its ACL to your account. `--replace` explicitly replaces an existing setup and rotates the gateway key.
 
@@ -68,7 +77,8 @@ The image pins LiteLLM `1.113.4` with its proxy extra, including the native Chat
 Run offline contract tests with:
 
 ```powershell
-python -m unittest discover -s gateway/tests -v
+docker build -t personal-agent-harness:model-accounts gateway
+docker run --rm --network none -e PYTHONPATH=/srv -v "${PWD}/gateway/tests:/project/gateway/tests:ro" -v "${PWD}/scripts/model-gateway.py:/project/scripts/model-gateway.py:ro" --entrypoint python personal-agent-harness:model-accounts -m unittest discover -s /project/gateway/tests -v
 ```
 
 These tests cover provider selection, aliases, secret references, setup behavior and login ordering without credentials or network access. They do not validate billing, account availability, actual device login, or live provider completions.

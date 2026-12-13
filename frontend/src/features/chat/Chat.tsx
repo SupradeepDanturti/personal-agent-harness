@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -9,6 +9,7 @@ import { useDraft } from "../../lib/drafts";
 import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
+import { ModelAccounts } from "./ModelAccounts";
 import { ChatApprovals } from "../approvals/ChatApprovals";
 import { Commands } from "./Commands";
 import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
@@ -74,11 +75,27 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
   const modelSetup = useRef<HTMLDialogElement>(null);
+  const [modelSetupOpen, setModelSetupOpen] = useState(false);
   const [models, setModels] = useState<Item[]>([]);
   const [defaultModelId, setDefaultModelId] = useState("gpt-6-luna");
   const [modelsError, setModelsError] = useState("");
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsRevision, setModelsRevision] = useState(0);
+  useEffect(() => {
+    const openAccounts = () => {
+      const [route, search] = window.location.hash.split("?");
+      const params = new URLSearchParams(search);
+      if (route !== "#/chat" || params.get("connect") !== "models" || !modelSetup.current) return;
+      params.delete("connect");
+      window.history.replaceState(window.history.state, "", route + (params.size ? "?" + params : ""));
+      setModelSetupOpen(true);
+      modelSetup.current.showModal();
+    };
+    openAccounts();
+    window.addEventListener("hashchange", openAccounts);
+    return () => window.removeEventListener("hashchange", openAccounts);
+  }, []);
+  const refreshModels = useCallback(() => setModelsRevision(value => value + 1), []);
   const [selected, setSelected] = useState("");
   const [messagePage, setMessagePage] = useState(emptyMessagePage);
   const [archived, setArchived] = useState(false);
@@ -134,6 +151,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const loading = loadingSessions || Boolean(selected && loadedSelection !== selected);
   const disabled = busy || loading || Boolean(selected && (sessionId ?? "legacy") !== selected);
   const messageTurns = new Map(turns.map((turn) => [turn.userMessageId, turn]));
+  const responseTurns = new Map(turns.filter(turn => turn.assistantMessageId).map(turn => [turn.assistantMessageId, turn]));
   const quotes = replyQuotes(messages, messageTurns);
   const runningTurn = turns.find((turn) => turn.status === "running");
   const queuedCount = turns.filter((turn) => turn.status === "queued").length;
@@ -522,6 +540,9 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               {!readOnly && current && <div className="chat-suggestions">{["Help me plan my week", "What do you remember about me?", "Help me break down a goal"].map((prompt) => <button key={prompt} disabled={disabled || !selected} onClick={() => editDraft(prompt)}>{prompt}</button>)}</div>}
             </div> : messages.map((message, index) => {
               const turn = messageTurns.get(message.id) ?? obj(message.turn);
+              const response = responseTurns.get(message.id);
+              const requested = txt(response?.modelId).replace(/^litellm:(account\/)?/, "");
+              const reported = txt(obj(response?.context).reportedModel);
               const quote = quotes.get(message.id);
               const explicitReply = obj(turn.replyTo);
               return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index} data-message-id={txt(message.id)} tabIndex={-1} data-highlighted={message.id === messageId || undefined}>
@@ -542,6 +563,11 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
                   </div>}
                   {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
                   <div className="chat-message-actions">
+                    {requested && txt(response?.modelId).startsWith("litellm:") && !message.research && <details className="message-model">
+                      <summary>{reported || "Requested " + requested}</summary>
+                      <div>Requested {requested}</div>
+                      <div>{reported ? "Gateway reported " + reported : "Response model unavailable"}</div>
+                    </details>}
                     {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}>Reply</button>}
                     <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
                     {message.id ? <MessageReactions api={api} sessionId={selected} message={message} readOnly={readOnly} onChange={(reactions) => {
@@ -572,7 +598,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
                 findMessage={() => { setFinding(true); messageSearch.current?.focus(); }} />
               <label className="composer-model-picker"><span className="visually-hidden">Model for this chat</span><select aria-label="Model for this chat" aria-describedby="chat-model-status" value={modelId} disabled={disabled || !selected || readOnly || modelsLoading || Boolean(requestDraft.value)} onChange={(event) => {
-                if (event.target.value === "setup") modelSetup.current?.showModal();
+                if (event.target.value === "setup") { setModelSetupOpen(true); modelSetup.current?.showModal(); }
                 else modelDraft.write(event.target.value);
               }}>
                 {!selectedModel && <option value={modelId}>{modelId === defaultModelId ? model || "GPT-6 Luna" : modelId}{modelId !== defaultModelId ? " · unavailable" : ""}</option>}
@@ -586,15 +612,8 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={modelUnavailable || disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
           </form>
-          <dialog ref={modelSetup} className="model-setup" aria-label="Connect models">
-            <h3>Connect models</h3>
-            <p>The selected provider receives your message, conversation context and tool results. Your choice applies to new messages in this chat tab.</p>
-            <h4>OpenCode</h4>
-            <p>Use a <a href="https://opencode.ai/docs/console/api/" target="_blank" rel="noreferrer">Console API key</a> to load compatible models. Usage may cost credits.</p>
-            <h4>ChatGPT</h4>
-            <p>Use your subscription with a supported Codex model. Start device sign-in from the gateway terminal and confirm the code in your browser.</p>
-            <p>Keep keys and sign-in codes out of chat. Follow the <a href="https://github.com/SupradeepDanturti/personal-agent-harness/blob/main/docs/model-gateway.md" target="_blank" rel="noreferrer">LiteLLM setup guide</a> on the machine running the app.</p>
-            <form method="dialog"><button type="submit">Close</button><button type="submit" onClick={() => setModelsRevision(value => value + 1)}>Refresh models</button></form>
+          <dialog ref={modelSetup} className="model-setup" aria-label="Connect models" onClose={() => setModelSetupOpen(false)}>
+            {modelSetupOpen && <ModelAccounts api={api} onRefresh={refreshModels} onClose={() => { modelSetup.current?.close(); setModelSetupOpen(false); }} />}
           </dialog>
           <div id="chat-model-status" className="composer-model-status" role="status">
             {modelsLoading ? "Loading models…" : modelsError ? <>{modelsError} <button type="button" onClick={() => setModelsRevision((value) => value + 1)}>Retry models</button></> : modelUnavailable ? "This model is unavailable. Choose a configured model to send." : null}

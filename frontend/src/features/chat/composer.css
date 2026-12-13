@@ -55,3 +55,27 @@
 .model-setup form { display: flex; gap: 8px; justify-content: flex-end; }
 .model-setup button { font: inherit; border: 1px solid var(--ws-line); background: var(--ws-panel); color: inherit; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
 .model-setup button:last-child { background: var(--ws-accent); color: white; }
+.model-setup { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; box-sizing: border-box; }
+.model-accounts-heading, .model-account-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.model-accounts-heading { margin-bottom: 16px; }
+.model-accounts-eyebrow { font-size: 10px; letter-spacing: .12em; opacity: .65; }
+.model-accounts-heading h3 { margin: 5px 0 0; }
+.model-accounts-heading button { font-size: 22px; }
+.model-account-card { border: 1px solid var(--ws-line); border-radius: 14px; padding: 16px; margin: 14px 0; }
+.model-account-title { margin-bottom: 10px; flex-wrap: wrap; }
+.model-account-title h4 { margin: 0; }
+.model-account-title span { font-size: 11px; border-radius: 20px; background: var(--ws-panel); padding: 5px 8px; }
+.model-setup .model-key-form { display: grid; justify-content: stretch; gap: 8px; }
+.model-key-form label { font-size: 12px; }
+.model-key-form input { min-width: 0; width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--ws-line); border-radius: 8px; color: inherit; background: var(--ws-panel); }
+.model-setup .model-account-note { margin: 12px 0 0; font-size: 12px; opacity: .7; }
+.model-account-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.model-device-flow output { display: block; padding: 14px; margin-bottom: 12px; text-align: center; font-size: 24px; font-family: monospace; letter-spacing: .12em; background: var(--ws-panel); border-radius: 8px; overflow-wrap: anywhere; }
+.model-device-flow .model-account-actions { justify-content: flex-start; margin-bottom: 12px; }
+.model-setup button:disabled { opacity: .5; cursor: default; }
+.model-custom-choice { margin-top: 12px; font-size: 12px; }
+.model-custom-choice label { display: block; margin: 10px 0 6px; }
+.model-custom-choice input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--ws-panel); color: inherit; padding: 8px; border: 1px solid var(--ws-line); border-radius: 8px; }
+.message-model { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; color: var(--ws-muted); }
+.message-model summary { cursor: pointer; }
+.message-model[open] { flex-basis: 100%; }

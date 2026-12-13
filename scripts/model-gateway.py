@@ -10,21 +10,9 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG_URL = "https://opencode.ai/inference/v1/models"
-OPENCODE_BASE = "https://opencode.ai/inference/openai/v1"
-
-
-def compatible_models(catalog):
-    result = []
-    for model in catalog.get("data", []):
-        api = model.get("api", {}).get("chat-completions", {})
-        tools = model.get("capabilities", {}).get("tools", {})
-        prices = model.get("cost", {}).get("text", {})
-        paid = any(prices.get(kind, {}).get("price", 0) > 0 for kind in ("input", "output"))
-        if (model.get("type") == "chat" and tools.get("supported") is True
-                and api.get("base_url") == OPENCODE_BASE and paid):
-            result.append(model["id"])
-    return sorted(result)
+import sys
+sys.path.insert(0, str(ROOT / 'gateway'))
+from opencode_catalog import CATALOG_URL, OPENCODE_BASE, compatible_models
 
 
 def discover(key):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 from httpx import AsyncClient
 from dataclasses import is_dataclass
@@ -75,17 +76,32 @@ async def run_assistant(config: Any, prompt: str, context: str,
         raise RuntimeError("Install the OpenAI Agents SDK and OpenAI Python client.") from exc
 
     set_tracing_disabled(True)
+    reported_model = None
+
+    async def capture_model(response):
+        nonlocal reported_model
+        reported_model = None
+        if response.is_success and 'application/json' in response.headers.get('content-type', ''):
+            await response.aread()
+            model = response.json().get('model')
+            if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,250}', model):
+                reported_model = model
+
     if proxy:
         from dataclasses import replace
-        from harness.integrations.models import proxy_url, selected_config
+        from harness.integrations.models import proxy_url, selected_config, account_transport, ACCOUNT_PREFIX
         selected_config(config, config.model)
         if caps.research_stage:
             raise ValueError('Research requires native hosted web search, which is unavailable for LiteLLM models')
         caps = replace(caps, web_search=False)
+        client_http = AsyncClient(trust_env=False, follow_redirects=False,
+                                  transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None)
         client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
-                             http_client=AsyncClient(trust_env=False, follow_redirects=False))
+                             http_client=client_http)
     else:
         client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
+    if proxy:
+        client_http.event_hooks['response'].append(capture_model)
     provider = OpenAIProvider(openai_client=client, use_responses=not proxy)
 
     tools = _build_tools(caps, function_tool, WebSearchTool)
@@ -135,11 +151,17 @@ async def run_assistant(config: Any, prompt: str, context: str,
                 return ToolsToFinalOutputResult(is_final_output=True, final_output="")
         return ToolsToFinalOutputResult(is_final_output=False)
 
+    if config.model.startswith("litellm:account/chatgpt-"):
+        requested = config.model.removeprefix("litellm:account/chatgpt-")
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,101}", requested):
+            instructions += (f" This chat requested ChatGPT model {requested}. When asked which model is in use, "
+                             "report the requested ID and refer to the response metadata beneath the reply. "
+                             "Do not infer the served version from a generic assistant identity.")
     settings = ModelSettings(max_tokens=1800)
     if caps.research_stage:
         settings = ModelSettings(max_tokens=8000 if caps.research_stage == 'answer' else 6000,
                                  response_include=['web_search_call.action.sources'] if caps.web_search else None)
-    agent = Agent(name="Personal assistant", model=config.model[8:] if proxy else "gpt-6-luna", instructions=instructions,
+    agent = Agent(name="Personal assistant", model=config.model[8:].removeprefix("account/") if proxy else "gpt-6-luna", instructions=instructions,
                   tools=tools, model_settings=settings,
                   tool_use_behavior=finish_on_reaction if caps.react_to_message else "run_llm_again")
     try:
@@ -155,6 +177,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
                 'cachedInputTokens': int(getattr(getattr(usage, 'input_tokens_details', None), 'cached_tokens', 0) or 0),
                 'modelRequests': int(getattr(usage, 'requests', 0) or 0),
                 'contextCharacters': len(context),
+                **({'reportedModel': reported_model} if reported_model else {}),
             })
         urls = sorted(_citation_urls(result.raw_responses))
         if caps.on_evidence and urls:

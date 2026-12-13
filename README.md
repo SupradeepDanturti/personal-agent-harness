@@ -17,7 +17,7 @@ workflow coordination, memory, dreams, scheduling, approvals, browser and
 connectors. FastAPI serves the API and built React UI. Node is used for frontend
 builds and thin command/test clients. The retired backend is in
 `legacy/typescript` for reference; it is not part of the running app.
-Use the chat model picker to switch models for new messages. Choose **Connect models** to set up [LiteLLM, OpenCode Console or ChatGPT](docs/model-gateway.md). Selection is per chat in this browser tab and survives reload until disconnect. Queued turns keep their original choice. Switching providers shares the context for future requests with the chosen provider, including relevant history, attached content and tool results.
+Use the chat model picker to switch models for new messages. Choose **Connect models** to sign in from the Docker app with [OpenCode Console or ChatGPT through LiteLLM](docs/model-gateway.md). Selection is per chat in this browser tab and survives reload until disconnect. Queued turns keep their original choice. Switching providers shares the context for future requests with the chosen provider, including relevant history, attached content and tool results.
 
 No VM is provisioned. Cloudflare deployment is deferred.
 
