@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 
 from harness.agents.capabilities import AgentCapabilities
+from harness.application.discovery import Discovery
+from harness.application.readable_export import ReadableExport
 
 
 from harness.agents.runner import run_assistant
@@ -64,6 +66,8 @@ class Runtime:
         self.chat_turns = ChatTurns(self.store, self.chats)
         self.chat_turns.recover()
         self.documents = MemoryDocuments(self.store)
+        self.discovery = Discovery(self)
+        self.readable_export = ReadableExport(self)
         self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
         self.templates = WorkflowTemplates(self.store)
@@ -87,6 +91,7 @@ class Runtime:
         self.projection_lock = asyncio.Lock()
         self._document_projection_cache = {}
         self.store.append_event('runtime.recovery', self.store.recover_interrupted())
+        self.discovery.recover()
 
     async def start(self):
         self.stopping = False
@@ -267,6 +272,8 @@ class Runtime:
             if operation=='memory_documents' and args.get('action')=='save':
                 if memory_revision!=self.store.revision(): raise ValueError('Memory privacy revision changed during this run')
                 args={**args,'privacyRevision':memory_revision}
+            if operation == 'discovery' and memory_revision != self.store.revision():
+                raise ValueError('Memory privacy revision changed during this run')
             return await self.operate(operation, args, task, read_only, run_receipt=receipt)
         def on_usage(input_tokens, output_tokens):
             nonlocal recorded
@@ -280,13 +287,17 @@ class Runtime:
         capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
             read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence,
             react_to_message=react_to_message if chat_turn_id and not read_only and not no_tools else None)
+        if not read_only and not no_tools:
+            context += '\nDISCOVERY GUIDANCE\n' + self.discovery.guidance()
         try:
             self.store.append_event('run.started', {**receipt, 'model': self.config.model, 'readOnly': read_only}, task['id'] if task else None)
             async with asyncio.timeout(180): result = await self.runner(self.config, prompt, context, capabilities)
             ensure_active()
             self.store.append_event('run.completed', receipt, task['id'] if task else None)
+            if not task: self.discovery.finish(run_id, True)
             return result
         except BaseException as error:
+            self.discovery.finish(run_id, False)
             message = 'The model readiness call did not complete.' if diagnostic_run_id else safe_error(error)
             self.store.append_event('run.failed', {**receipt, 'message': message}, task['id'] if task else None)
             raise
@@ -325,6 +336,10 @@ class Runtime:
         run_receipt = run_receipt or {}
         self.store.append_event('tool.requested', {'operation': operation, 'action': args.get('action')}, task_id)
         action = args.get('action')
+        if operation == 'discovery':
+            if action == 'list': return {'items': self.discovery.items()}
+            if action != 'publish': raise ValueError('Choose list or publish')
+            return self.discovery.publish(args, run_receipt, task)
         if operation=='memory_documents':
             if action in ('list','read'):
                 if action == 'list': return self.documents.list(args.get('offset',0))
@@ -735,12 +750,14 @@ class Runtime:
                 title = 'Task needs approval' if pending else 'Memory proposals ready' if task['kind'] == 'dream' else 'Task completed'
                 self.store.add_notification(dict(title=title, body=result[:6000] or 'Task completed with no text output.', taskId=task['id'], dedupeKey=f"task:{task['id']}:{task['attempts']}"))
                 if scheduled: self.store.set_setting(f'lastDelivery:{scheduled}', decision['fingerprint'])
+            self.discovery.finish_task(task['id'], not pending and (not selective or decision['selected']))
             self.store.append_event('delivery.decision', {'selected': not selective or pending or decision['selected'], 'reason': decision['reason'] if selective else 'requested-result'}, task['id'])
             if task['parentId']:
                 self.store.append_event('subtask.completed', {'childId': task['id'], 'result': result[:4000]}, task['parentId'])
                 parent = self.store.get_task(task['parentId'])
                 if parent and parent['status'] == 'completed': self.store.create_task(dict(prompt=f"Consume the completed subtask result for the goal: {parent['prompt']}\nChild result: {result}"[:12000], kind='task', goalId=parent['goalId']))
         except BaseException as error:
+            self.discovery.finish_task(task['id'], False)
             current = self.store.get_task(task['id'])
             if self.stopping or (current and current['status'] == 'cancelled'): return
             if current and current['status'] == 'running': self.store.update_task(task['id'], {'status': 'failed', 'error': safe_error(error)})

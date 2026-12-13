@@ -24,6 +24,7 @@ import { Activity } from "../features/activity/Activity";
 import { HistoryExplorer } from "../features/history/HistoryExplorer";
 import { People } from "../features/people/People";
 import { Repairs } from "../features/repairs/Repairs";
+import { Discovery } from "../features/discovery/Discovery";
 import { Evidence } from "../features/evidence/Evidence";
 
 export function App() {
@@ -124,6 +125,8 @@ export function App() {
       {destination.error&&<div role="alert" className="error">{destination.error}</div>}
       {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"} sessionId={id} onSelect={sessionId=>setView("Chat",sessionId)}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
+        {view==="Feed"&&<Discovery api={api} kind="update" navigate={setView}/>}
+        {view==="Ideas"&&<Discovery api={api} kind="idea" navigate={setView}/>}
         {view==="Goals"&&<Goals api={api}/>}
         {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}
         {view==="History"&&<HistoryExplorer api={api} sourceId={id} sourceKind={kind} navigate={setView}/>}
