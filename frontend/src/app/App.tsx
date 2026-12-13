@@ -25,6 +25,7 @@ import { Activity } from "../features/activity/Activity";
 import { HistoryExplorer } from "../features/history/HistoryExplorer";
 import { People } from "../features/people/People";
 import { Repairs } from "../features/repairs/Repairs";
+import { Discovery } from "../features/discovery/Discovery";
 import { Evidence } from "../features/evidence/Evidence";
 
 export function App() {
@@ -130,6 +131,8 @@ export function App() {
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
         {view==="Goals"&&<Goals api={api} navigate={setView}/>}
         {view==="Library"&&<Library api={api} navigate={setView} selectedId={id}/>}
+        {view==="Feed"&&<Discovery api={api} kind="update" navigate={setView}/>}
+        {view==="Ideas"&&<Discovery api={api} kind="idea" navigate={setView}/>}
         {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}
         {view==="History"&&<HistoryExplorer api={api} sourceId={id} sourceKind={kind} navigate={setView}/>}
         {view==="People"&&<People api={api}/>}

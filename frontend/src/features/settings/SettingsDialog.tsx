@@ -3,6 +3,7 @@ import type { Api } from "../../api/client";
 import type { Navigate } from "../../app/navigation";
 import { useResource } from "../../hooks/useResource";
 import { obj, txt } from "../../lib/format";
+import { ReadableExport } from "../discovery/ReadableExport";
 import { Connections } from "../connections/Connections";
 
 const sections = ["General", "Connectors", "Permissions", "Data controls", "Help & support"] as const;
@@ -106,6 +107,7 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
         </section>}
         {section === "Data controls" && <section className="settings-section">
           <p className="settings-muted">Review the context and files kept in your workspace.</p>
+          <ReadableExport api={api} />
           {([ ["Memory", "Review saved facts, preferences and their sources."], ["History", "Search conversations and previous work."], ["Files", "Browse workspace files and generated artifacts."] ] as const).map(([view, description]) => <button type="button" className="settings-data-link" key={view} onClick={() => navigate(view)}><span><strong>{view}</strong><span>{description}</span></span><span aria-hidden="true">↗</span></button>)}
         </section>}
         {section === "Help & support" && <section className="settings-section">

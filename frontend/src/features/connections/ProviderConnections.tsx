@@ -4,14 +4,17 @@ import { type Api, type Item } from "../../api/client";
 import { Refresh } from "../../components/ui";
 import { text, rows, pretty } from "../../lib/knowledge";
 import { useData } from "../../hooks/useData";
+import { connectorMatches } from "./catalog";
 import { ErrorNotice } from "../../components/ErrorNotice";
 
-export function ProviderConnections({ api }: { api: Api }) {
+export function ProviderConnections({ api, query = "" }: { api: Api; query?: string }) {
   const state = useData(api, "/connections");
+  const matches = rows(state.data.providers).filter(provider => connectorMatches(query, provider));
   return (
     <>
       <ErrorNotice value={state.error} />
-      {rows(state.data.providers).map((p) => (
+      {!state.busy && !matches.length && <p>No additional supported services match this search.</p>}
+      {matches.map((p) => (
         <ProviderCard
           key={text(p.provider)}
           provider={p}
@@ -57,10 +60,11 @@ function ProviderCard({
   };
   return (
     <section className="section-card knowledge-card">
+      <div className="eyebrow">{text(p.category)}</div>
       <h2>
         {text(p.label)} · {p.connected ? "authorized" : "not connected"}
       </h2>
-      <p>{text(p.setup)}</p>
+      <details><summary>{text(p.label)} setup guidance</summary><p>{text(p.setup)}</p></details>
       <p className="section-description">
         {text(p.category)} · {text(p.auth)}. Stored authorization is not a live
         permission check. Disconnect removes local credentials; revoke the grant
@@ -71,7 +75,7 @@ function ProviderCard({
       {notice && <p role="status">{notice}</p>}
       <div className="stack-form">
         <label className="native-field">
-          Authorized provider token (never paste into chat)
+          {text(p.label)} authorized token (never paste into chat)
           <input
             type="password"
             autoComplete="off"
@@ -81,7 +85,7 @@ function ProviderCard({
           />
         </label>
         <Button
-          label="Verify account and save encrypted token"
+          label={`Verify ${text(p.label)} account and save encrypted token`}
           variant="primary"
           isDisabled={busy || !p.configured || !secret.trim()}
           onClick={() =>
@@ -98,13 +102,13 @@ function ProviderCard({
         />
         <div className="button-row">
           <Button
-            label="Refresh connection"
+            label={`Refresh ${text(p.label)} connection`}
             variant="secondary"
             isDisabled={busy}
             onClick={() => void run(reload)}
           />
           <Button
-            label="Disconnect locally"
+            label={`Disconnect ${text(p.label)} locally`}
             variant="ghost"
             isDisabled={busy || !p.connected}
             onClick={() =>
@@ -147,7 +151,7 @@ function ProviderCard({
               </label>
             )}
             <Button
-              label="Test bounded read"
+              label={`Test ${text(p.label)} bounded read`}
               variant="secondary"
               isDisabled={busy}
               onClick={() =>
@@ -201,7 +205,7 @@ function ProviderCard({
                   </label>
                 )}
                 <Button
-                  label="Create approval card"
+                  label={`Create ${text(p.label)} approval card`}
                   variant="secondary"
                   isDisabled={busy || !message.trim()}
                   onClick={() =>

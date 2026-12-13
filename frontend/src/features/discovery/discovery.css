@@ -1,0 +1,3 @@
+.discovery-content { min-width: 0; overflow-wrap: anywhere; }
+.discovery-content .button-row button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.export-selection input[type="checkbox"], .discovery-content input[type="checkbox"] { width: auto; height: auto; }

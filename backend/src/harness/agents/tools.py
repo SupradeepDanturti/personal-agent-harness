@@ -11,7 +11,7 @@ from harness.persistence.message_reactions import REACTION_NAMES
 OPERATIONS = (
     "browser_read", "memory_search", "goals", "spaces", "chat_title", "files", "skills", "gmail_read",
     "calendar_read", "propose_action", "delegate", "workflow", "notify",
-    "schedule_cron", "complete_goal_step",
+    "schedule_cron", "complete_goal_step", "discovery",
     "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "mcp_list", "mcp_read", "workflow_templates", "tasks_read",
 )
 
@@ -87,6 +87,7 @@ def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any
             "Sources must be retained message:, memory:, task:, workflow: or event: IDs. Read before updating and supply its expectedRevision. "
             "Documents are inference until owner reviewed; owner-reviewed content cannot be overwritten by the agent. "
             "delegate:{prompt}; workflow:{action:create|list,prompt?,templateId?,specialists?:[{role,prompt}]}; "
+            "discovery:{action:list|publish,kind?:update|idea,headline?,summary?,reason?,sourceIds?:[kind:id],deliveryKey?,proposedAction?,expiresAt?}. Publish sourced useful results or concrete proposed next steps during real work; cards are delivered only after successful completion. Never infer permission from feedback. "
             "notify:{title,body}; schedule_cron:{prompt,cron,timezone}; complete_goal_step:{goalId,stepId,result}. "
             "External writes only propose an action; they are not executed until the user approves the exact payload. "
             "Browser actions require tabId, selector and observed page URL; fill also value. Never put passwords, "
@@ -95,7 +96,7 @@ def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any
         async def operation_tool(
             operation: Literal["browser_read", "memory_search", "goals", "spaces", "chat_title", "files", "skills", "gmail_read",
                                "calendar_read", "propose_action", "delegate", "workflow", "notify",
-                               "schedule_cron", "complete_goal_step", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read"],
+                               "schedule_cron", "complete_goal_step", "discovery", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read"],
             argumentsJson: str,
         ) -> Any:
             if len(argumentsJson) > 16000:

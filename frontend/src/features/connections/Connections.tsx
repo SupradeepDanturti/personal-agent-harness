@@ -9,22 +9,27 @@ import { ProviderConnections } from "../connections/ProviderConnections";
 import { GoogleSheets } from "./GoogleSheets";
 import { MCPConnections } from "./MCPConnections";
 import type { Navigate } from "../../app/navigation";
+import { connectorMatches } from "./catalog";
 import { Readiness } from "./Readiness";
 
 export function Connections({ api, runtime, navigate }: { api: Api; runtime: Item; navigate: Navigate }) {
   const resource = useResource(api, "/connections");
   const action = useAction(resource.reload);
   const [authUrl, setAuthUrl] = useState("");
+  const [search, setSearch] = useState("");
   const google = obj(resource.data.google);
   const identity = obj(google.identity);
   const capabilities = obj(google.capabilities);
+  const googleMatches = connectorMatches(search, { ...google, label: "Google Workspace", category: "Productivity" }, "Gmail email Calendar events Sheets spreadsheets Drive documents");
   return (
     <>
+      <label className="native-field">Search connectors<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Service, capability or connection status" /></label>
+      <p className="section-description">Search stays on this page. A listed capability grants no account access. Connected status reflects stored authorization; use a provider check to verify current access.</p>
       <Feedback
         loading={resource.loading}
         error={resource.error || action.error}
       />
-      <Card
+      {googleMatches && <><h2>Productivity</h2><Card
         title="Google Workspace"
         actions={
           <Status
@@ -102,13 +107,13 @@ export function Connections({ api, runtime, navigate }: { api: Api; runtime: Ite
             <p>Return here and refresh after finishing the flow.</p>
           </div>
         )}
-      </Card>
-      {Boolean(google.connected && identity.id && capabilities.sheets) &&
+      </Card></>}
+      {googleMatches && Boolean(google.connected && identity.id && capabilities.sheets) &&
         <GoogleSheets key={txt(google.connectionId)} api={api} google={google} openApprovals={() => navigate("Approvals")} />}
-      <ProviderConnections api={api} />
-      <MCPConnections api={api} navigate={navigate} />
-      <Readiness api={api} navigate={navigate} />
-      <Card title="Runtime capabilities">
+      <ProviderConnections api={api} query={search} />
+      <MCPConnections api={api} navigate={navigate} query={search} />
+      {!search.trim() && <Readiness api={api} navigate={navigate} />}
+      {!search.trim() && <Card title="Runtime capabilities">
         <p className="section-description">
           Only capabilities reported by this runtime are listed. Additional
           services need their own supported connectors and account
@@ -125,7 +130,7 @@ export function Connections({ api, runtime, navigate }: { api: Api; runtime: Ite
             <pre>{pretty(runtime.budget)}</pre>
           </>
         )}
-      </Card>
+      </Card>}
     </>
   );
 }

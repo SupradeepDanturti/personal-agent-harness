@@ -8,6 +8,7 @@ from harness.knowledge.index import initialize_knowledge, forget_knowledge, inva
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
 from harness.knowledge.documents import initialize_documents, MemoryDocuments
 from harness.knowledge.projects import initialize_projects, invalidate_projects, GoalDetails, label, description
+from harness.persistence.discovery import initialize_discovery, forget_discovery
 from harness.persistence.chat_turns import initialize_chat_turns
 from harness.persistence.message_reactions import initialize_message_reactions
 
@@ -102,6 +103,7 @@ class LocalStore:
             initialize_chat_turns(self.db)
             initialize_message_reactions(self.db)
             initialize_documents(self.db)
+            initialize_discovery(self.db)
             initialize_knowledge(self.db)
             initialize_projects(self.db)
         except BaseException:
@@ -224,6 +226,7 @@ class LocalStore:
             r=self.db.execute('SELECT * FROM memories WHERE id=?',(id,)).fetchone()
             if not r: raise ValueError('Memory not found')
             m=self._memory(r); lineage=self.memory_lineage(id); phrases={m['text'],*(v['snapshot']['text'] for v in lineage)}
+            forget_discovery(self.db, ['memory:'+id,*m['sourceIds'],*(source for version in lineage for source in version['snapshot']['sourceIds'])], phrases)
             MemoryDocuments(self).invalidate(['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])],phrases,retired_sources=['memory:'+id,*m['sourceIds'],*(s for v in lineage for s in v['snapshot']['sourceIds'])])
             invalidate_projects(self.db)
             forget_knowledge(self.db, m, phrases, m['sourceIds'] if include_source_messages else ())

@@ -25,6 +25,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
         if method == 'GET':
             if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).list())
             if re.fullmatch(r'/spaces/[^/]+',route): return JSONResponse(Spaces(runtime.store,runtime.workspace).read(id_,opened=True))
+            if route == '/discovery': return JSONResponse({'items': runtime.discovery.items(query.get('kind'), query.get('dismissed') == 'true'), 'settings': runtime.discovery.settings()})
+            if route == '/export/catalog': return JSONResponse(runtime.readable_export.catalog())
             if re.fullmatch(r'/context-import-sources/[^/]+', route):
                 return JSONResponse(runtime.context_imports.source(id_))
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
@@ -116,6 +118,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':
             if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).save(body,owner=True),201)
+            if route == '/discovery/settings': return JSONResponse(runtime.discovery.configure(body))
+            if re.fullmatch(r'/discovery/[^/]+/feedback', route): return JSONResponse(runtime.discovery.feedback(id_, body.get('feedback')))
+            if re.fullmatch(r'/discovery/[^/]+/discuss', route): return JSONResponse(runtime.discovery.discuss(id_))
+            if route == '/export/preview': return JSONResponse(runtime.readable_export.preview(body.get('selection')))
+            if route == '/export/download': return JSONResponse(runtime.readable_export.download(body.get('selection'), body.get('digest')))
             if route == '/readiness':
                 return JSONResponse(await check_readiness(runtime, body.get('check', 'local'),
                     allow_model_usage=body.get('allowModelUsage'), connector_id=body.get('connectorId')))
