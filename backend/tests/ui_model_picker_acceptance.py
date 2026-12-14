@@ -94,7 +94,9 @@ class ModelPickerAcceptance(unittest.TestCase):
                             body = route.request.post_data_json
                             requests.append(body)
                             provider = route.request.url.rsplit('/', 1)[-1]
-                            if provider == 'chatgpt':
+                            if provider == 'chatgpt' and body['action'] == 'refresh':
+                                accounts['chatgpt'].update(count=9)
+                            elif provider == 'chatgpt':
                                 accounts['chatgpt'] = {'connected': False, 'model': 'gpt-6.1-sol'}
                                 if body['action'] == 'connect':
                                     accounts['chatgpt'].update(pending=True, code='ABCD-1234',
@@ -131,6 +133,9 @@ class ModelPickerAcceptance(unittest.TestCase):
                     setup.get_by_role('button', name='Sign in with ChatGPT', exact=True).click()
                     accounts['chatgpt'] = {'connected': True, 'model': 'gpt-6.1-sol'}
                     expect(setup.get_by_role('button', name='Disconnect ChatGPT', exact=True)).to_be_visible()
+                    setup.get_by_role('button', name='Refresh models').click()
+                    expect(setup.get_by_text('9 models', exact=False)).to_be_visible()
+                    self.assertEqual(requests[-1], {'action': 'refresh'})
                     setup.get_by_role('button', name='Disconnect ChatGPT', exact=True).click()
                     expect(setup.get_by_role('button', name='Sign in with ChatGPT', exact=True)).to_be_visible()
                     key = setup.get_by_label('Personal API key', exact=True)

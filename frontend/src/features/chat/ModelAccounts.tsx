@@ -69,6 +69,6 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
       <p className="model-account-note">Stored securely on your server. Never added to chat or browser storage.</p>
     </section>
     {error && <p role="alert">{error}</p>}
-    <footer className="model-account-actions"><button type="button" onClick={onClose}>Close</button><button type="button" disabled={busy} onClick={() => { if (chatgpt.connected === true) void update("chatgpt", { action: "refresh" }); else { onRefresh(); onClose(); } }}>Refresh models</button></footer>
+    <footer className="model-account-actions"><button type="button" onClick={onClose}>Close</button><button type="button" disabled={busy || !accounts} onClick={() => { if (chatgpt.connected === true) void update("chatgpt", { action: "refresh" }); else { onRefresh(); onClose(); } }}>Refresh models</button></footer>
   </>;
 }
