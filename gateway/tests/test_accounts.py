@@ -10,7 +10,7 @@ import accounts
 
 class AccountServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_chatgpt_search_forwards_only_supported_parameters(self):
-        with patch.object(accounts.login, 'status', return_value=dict(connected=True,model='example')), patch('litellm.aresponses', new_callable=AsyncMock) as call:
+        with patch.object(accounts.login, 'model_ids', return_value=('example', 'second')), patch('litellm.aresponses', new_callable=AsyncMock) as call:
             call.return_value.model_dump = lambda **kwargs: dict(model='example',output=[],status='completed')
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=accounts.app), base_url='http://test') as api:
                 request = dict(model='chatgpt-example', input='Research', tools=[dict(type='web_search')],
@@ -23,9 +23,12 @@ class AccountServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('api_base',call.call_args.kwargs)
                 request['tools'] = [dict(type='computer_use_preview')]
                 self.assertEqual((await api.post('/v1/responses',json=request)).status_code,400)
+                request.update(model='chatgpt-second', tools=[dict(type='web_search')])
+                self.assertEqual((await api.post('/v1/responses',json=request)).status_code,200)
+                self.assertEqual(call.call_args.kwargs['model'],'chatgpt/second')
                 request['model'] = 'chatgpt-disconnected'
                 self.assertEqual((await api.post('/v1/responses',json=request)).status_code,400)
-                self.assertEqual(call.await_count,1)
+                self.assertEqual(call.await_count,2)
 
     async def test_opencode_key_lifecycle_and_model_routing(self):
         key = "test-only-personal-key"

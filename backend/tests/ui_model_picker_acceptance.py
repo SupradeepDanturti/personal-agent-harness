@@ -125,7 +125,7 @@ class ModelPickerAcceptance(unittest.TestCase):
                     expect(setup.get_by_label('ChatGPT device code')).to_have_text('ABCD-1234')
                     expect(setup.get_by_role('link', name='Open OpenAI sign-in')).to_have_attribute(
                         'href', 'https://auth.openai.com/codex/device')
-                    self.assertEqual(requests[-1], {'action': 'connect', 'model': 'gpt-6.1-sol'})
+                    self.assertEqual(requests[-1], {'action': 'connect'})
                     setup.get_by_role('button', name='Cancel sign-in', exact=True).click()
                     expect(setup.get_by_label('ChatGPT device code')).to_have_count(0)
                     setup.get_by_role('button', name='Sign in with ChatGPT', exact=True).click()

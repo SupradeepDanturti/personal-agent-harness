@@ -24,10 +24,10 @@ async def manage_accounts(method, suffix, body):
     args = {}
     if method == 'POST':
         action = body.get('action')
-        if action not in ('connect', 'disconnect', 'cancel'):
+        if action not in ('connect', 'disconnect', 'cancel') and not (suffix == '/chatgpt' and action == 'refresh'):
             raise ValueError('Unknown account action.')
         args['json'] = dict(action=action)
-        if action == 'connect':
+        if action == 'connect' and (suffix == '/opencode' or 'model' in body):
             field = 'key' if suffix == '/opencode' else 'model'
             value = body.get(field)
             if not isinstance(value, str) or not 0 < len(value.strip()) <= 2048:
@@ -45,7 +45,7 @@ async def manage_accounts(method, suffix, body):
 
 
 async def account_models():
-    async with httpx.AsyncClient(transport=account_transport(), timeout=5, trust_env=False) as client:
+    async with httpx.AsyncClient(transport=account_transport(), timeout=15, trust_env=False) as client:
         result = await client.get(LOCAL+'/v1/models')
         result.raise_for_status()
         for entry in result.json()['data']:

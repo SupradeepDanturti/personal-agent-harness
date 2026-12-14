@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 from device_login import DeviceLogin
 
 
@@ -70,6 +72,33 @@ class DeviceLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(auth.read_text())["refresh_token"], "refresh")
         if os.name != "nt":
             self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+
+    async def test_catalog_filters_caches_refreshes_and_revokes(self):
+        await self.login.connect("first")
+        await self.wait_until(lambda: self.login.status()["connected"])
+        entries = [dict(slug=name, visibility="list", supported_in_api=True)
+                   for name in ("first", "second", "first", "bad/name")]
+        entries.extend([dict(entries[0], slug="hidden", visibility="hide"),
+                        dict(entries[0], slug="disabled", supported_in_api=False)])
+        calls = []
+
+        def respond(request):
+            calls.append(request.url.path)
+            return httpx.Response(401 if len(calls) == 3 else 200, json={"models": entries})
+
+        clients = [httpx.AsyncClient(transport=httpx.MockTransport(respond)) for _ in range(3)]
+        with (patch.object(self.login._authenticator, "get_access_token", create=True, return_value="secret"),
+              patch.object(self.login._authenticator, "get_account_id", create=True, return_value=None),
+              patch("device_login.httpx.AsyncClient", side_effect=clients)):
+            self.assertEqual(await self.login.model_ids(), ("first", "second"))
+            entries.pop(1)
+            self.assertEqual(await self.login.model_ids(), ("first", "second"))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(await self.login.model_ids(refresh=True), ("first",))
+            self.assertEqual(await self.login.model_ids(refresh=True), ())
+            self.assertNotIn("secret", json.dumps(self.login.status()))
+            await self.login.disconnect()
+            self.assertEqual(await self.login.model_ids(), ())
 
     async def test_cancel_prevents_late_persistence(self):
         gate = asyncio.Event()

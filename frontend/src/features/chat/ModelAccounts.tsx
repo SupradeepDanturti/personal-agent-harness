@@ -8,7 +8,6 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
   const [copied, setCopied] = useState(false);
-  const [model, setModel] = useState("gpt-6.1-sol");
   const generation = useRef(0);
   const alive = useRef(true);
   const chatgpt = obj(accounts?.chatgpt);
@@ -58,10 +57,9 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
     {!accounts && !error && <p role="status">Loading connections…</p>}
     {accounts && !available && <p role="status">Model connections are unavailable on this server.</p>}
     <section className="model-account-card" aria-label="ChatGPT connection">
-      <div className="model-account-title"><h4>ChatGPT</h4><span>{chatgpt.connected === true ? "Connected" : pending ? "Waiting for sign-in" : "Subscription"}</span></div>
-      <p>Use your ChatGPT subscription with GPT-6.1 Sol. Sign in securely in your browser.</p>
-      {pending ? <div className="model-device-flow"><p>Enter this code on the OpenAI sign-in page:</p><output aria-label="ChatGPT device code">{txt(chatgpt.code) || "Preparing code…"}</output><div className="model-account-actions"><button type="button" disabled={!chatgpt.code} onClick={() => { navigator.clipboard.writeText(txt(chatgpt.code)).then(() => setCopied(true)).catch(() => setError("Copy was unavailable. Select and copy the code above.")); }}>{copied ? "Copied" : "Copy code"}</button>{chatgpt.url === "https://auth.openai.com/codex/device" && <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>}</div><p role="status">Waiting for you to finish signing in…</p><button type="button" disabled={busy} onClick={() => void update("chatgpt", { action: "cancel" })}>Cancel sign-in</button></div> : <button type="button" disabled={!available || busy} onClick={() => void update("chatgpt", chatgpt.connected === true ? { action: "disconnect" } : { action: "connect", model: model.trim() || "gpt-6.1-sol" })}>{chatgpt.connected === true ? "Disconnect ChatGPT" : "Sign in with ChatGPT"}</button>}
-      {!pending && chatgpt.connected !== true && <details className="model-custom-choice"><summary>Model options</summary><label htmlFor="chatgpt-model">Codex model</label><input id="chatgpt-model" value={model} disabled={busy} onChange={event => setModel(event.target.value)} /></details>}
+      <div className="model-account-title"><h4>ChatGPT</h4><span>{chatgpt.connected === true ? Number(chatgpt.count) > 0 ? `Connected · ${Number(chatgpt.count)} models` : "Connected" : pending ? "Waiting for sign-in" : "Subscription"}</span></div>
+      <p>Sign in once to choose from the models available with your ChatGPT subscription.</p>
+      {pending ? <div className="model-device-flow"><p>Enter this code on the OpenAI sign-in page:</p><output aria-label="ChatGPT device code">{txt(chatgpt.code) || "Preparing code…"}</output><div className="model-account-actions"><button type="button" disabled={!chatgpt.code} onClick={() => { navigator.clipboard.writeText(txt(chatgpt.code)).then(() => setCopied(true)).catch(() => setError("Copy was unavailable. Select and copy the code above.")); }}>{copied ? "Copied" : "Copy code"}</button>{chatgpt.url === "https://auth.openai.com/codex/device" && <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>}</div><p role="status">Waiting for you to finish signing in…</p><button type="button" disabled={busy} onClick={() => void update("chatgpt", { action: "cancel" })}>Cancel sign-in</button></div> : <button type="button" disabled={!available || busy} onClick={() => void update("chatgpt", chatgpt.connected === true ? { action: "disconnect" } : { action: "connect" })}>{chatgpt.connected === true ? "Disconnect ChatGPT" : "Sign in with ChatGPT"}</button>}
       {Boolean(chatgpt.error) && <p role="alert">{txt(chatgpt.error)}</p>}
     </section>
     <section className="model-account-card" aria-label="OpenCode connection">
@@ -71,6 +69,6 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
       <p className="model-account-note">Stored securely on your server. Never added to chat or browser storage.</p>
     </section>
     {error && <p role="alert">{error}</p>}
-    <footer className="model-account-actions"><button type="button" onClick={onClose}>Close</button><button type="button" onClick={() => { onRefresh(); onClose(); }}>Refresh models</button></footer>
+    <footer className="model-account-actions"><button type="button" onClick={onClose}>Close</button><button type="button" disabled={busy} onClick={() => { if (chatgpt.connected === true) void update("chatgpt", { action: "refresh" }); else { onRefresh(); onClose(); } }}>Refresh models</button></footer>
   </>;
 }
