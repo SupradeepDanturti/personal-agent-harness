@@ -1,4 +1,3 @@
-"""Configuration stays anchored to the checkout after moving to a src layout."""
 import os
 from pathlib import Path
 import tempfile

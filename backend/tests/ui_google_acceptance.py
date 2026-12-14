@@ -1,4 +1,3 @@
-"""Real Chromium -> API/SQLite -> mocked Google, with no account access."""
 from pathlib import Path
 import tempfile
 import unittest

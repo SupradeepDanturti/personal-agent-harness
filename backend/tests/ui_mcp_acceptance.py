@@ -1,4 +1,3 @@
-"""Chromium -> real owner API -> encrypted registry, with an offline MCP session."""
 from contextlib import asynccontextmanager
 from pathlib import Path
 import tempfile

@@ -1,4 +1,3 @@
-"""Resumable owner conversations without rewriting historical message records."""
 import time
 import re
 from uuid import uuid4

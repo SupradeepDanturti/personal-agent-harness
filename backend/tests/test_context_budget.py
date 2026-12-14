@@ -1,4 +1,3 @@
-"""Regression checks for bounded local retrieval and provider-reported usage."""
 import unittest
 from harness.persistence.store import LocalStore
 from harness.knowledge.memory import build_context, CONTEXT_CHARACTER_LIMIT

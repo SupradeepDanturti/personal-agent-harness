@@ -1,4 +1,3 @@
-"""Confined artifact workspace and opt-in Docker script runner."""
 from __future__ import annotations
 
 import asyncio
@@ -32,7 +31,7 @@ def _retry_sharing_violation(operation):
 
 
 class WorkspaceService:
-    """A confined artifact directory, not access to the user's home directory."""
+    """Restrict artifact operations to the configured workspace."""
 
     def __init__(self, root: Path, docker_enabled: bool = False, docker_image: str = "python:3.12-slim"):
         Path(root).mkdir(parents=True, exist_ok=True)

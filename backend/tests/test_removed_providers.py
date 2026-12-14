@@ -1,4 +1,3 @@
-"""Removed connector routes must not dispatch provider operations."""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 

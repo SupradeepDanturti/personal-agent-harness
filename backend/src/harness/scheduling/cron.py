@@ -1,4 +1,3 @@
-"""Timezone aware cron and interval recurrence helpers."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

@@ -1,4 +1,3 @@
-"""HTTP operation dispatch; orchestration and durable state live in application services."""
 import asyncio
 import base64
 import json

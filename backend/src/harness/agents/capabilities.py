@@ -1,4 +1,3 @@
-"""Capabilities explicitly granted to an individual agent run."""
 from dataclasses import dataclass
 from typing import Any, Callable
 

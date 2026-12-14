@@ -1,4 +1,3 @@
-"""Explicit test-image-only server; never shipped in the runtime image."""
 from datetime import datetime, timezone
 from pathlib import Path
 import json

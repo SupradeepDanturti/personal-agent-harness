@@ -1,9 +1,4 @@
-"""Owner-registered Streamable HTTP MCP connections with explicit tool grants.
-
-Endpoints and credentials are never supplied by a model. All reconnect/grant/
-execution operations share a lock; approvals bind both the connection generation
-and the exact discovered tool descriptor. Server read-only hints grant nothing.
-"""
+"""An MCP approval binds the connection generation and the exact tool descriptor."""
 from __future__ import annotations
 
 import asyncio

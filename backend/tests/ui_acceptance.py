@@ -1,8 +1,3 @@
-"""Real Chromium -> HTTP -> runtime -> SQLite acceptance, without account connections.
-
-Run after building frontend/dist: python -m tests.ui_acceptance (from backend).
-The model runner is deterministic; no secrets or live assistant data are loaded.
-"""
 from contextlib import contextmanager
 from pathlib import Path
 import re

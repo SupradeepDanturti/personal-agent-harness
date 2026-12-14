@@ -18,7 +18,7 @@ modules = {
     'connectors': ('Google Workspace', 'Verified account/grant binding, Gmail/Calendar, opt-in Drive spreadsheet discovery and bounded reviewed Sheets operations; real consent still required.'),
     'workspace': ('Files and execution', 'Confined artifacts and reviewed procedures; explicitly enabled Docker scripts.'),
     'config': ('Configuration', 'Local settings and model policy; secrets are excluded from status output.'),
-    'knowledge': ('Knowledge services', 'All-history FTS indexing with Luna ranking, sourced people graph and durable repairs.'),
+    'knowledge': ('Knowledge services', 'Full-text history search with optional model ranking, a sourced people graph and durable repairs.'),
     'freshness': ('Claim support review', 'Per-source re-reading, fingerprints, bounded claim review and held-update repairs.'),
     'providers': ('Provider registry', 'Encrypted authorization, fixed provider operations and account-bound reviewed writes.'),
 }

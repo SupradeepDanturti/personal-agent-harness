@@ -1,8 +1,3 @@
-"""Account-scoped sheet registrations, temporary discovery handles and RAW edits.
-
-Follows the reference Jarvis connector's bounded-access structure, using this
-harness's durable approvals rather than a separate in-memory apply mechanism.
-"""
 from __future__ import annotations
 
 import json

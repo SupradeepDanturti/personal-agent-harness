@@ -1,8 +1,3 @@
-"""Every tool remains usable in the shared design, in both themes and on mobile.
-
-Uses an isolated SQLite workspace and synthetic model. No user credentials or
-external accounts are read. HARNESS_UI_ARTIFACT_DIR optionally saves previews.
-"""
 from pathlib import Path
 import os
 import tempfile

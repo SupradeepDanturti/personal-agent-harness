@@ -1,4 +1,4 @@
-"""Delivery selection verifies observed sources, not every factual claim."""
+"""Delivery checks source observation. Claim verification runs separately."""
 import hashlib
 import re
 import time

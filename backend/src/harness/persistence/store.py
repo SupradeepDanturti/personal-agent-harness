@@ -1,4 +1,3 @@
-"""SQLite persistence compatible with the local TypeScript assistant store."""
 import hashlib, json, os, sqlite3, time, uuid, re, sys
 from decimal import Decimal
 from pathlib import Path
@@ -315,12 +314,7 @@ class LocalStore:
                     nextBefore=rows[limit - 1]['id'] if len(rows) > limit else None)
 
     def iter_queued_tasks(self):
-        """Oldest-first scheduler candidates, independent of retained history size.
-
-        Keyset batches keep memory bounded without skipping rows when admitted
-        tasks leave the queued set between batches. Fetch each batch completely
-        so no database cursor remains open while the scheduler awaits a run.
-        """
+        """Yield oldest queued tasks first without holding a database cursor across yields."""
         after = None
         while True:
             if after is None:

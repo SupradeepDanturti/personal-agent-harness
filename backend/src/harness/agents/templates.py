@@ -74,7 +74,6 @@ class WorkflowTemplates:
         return bool(self.store.db.execute("DELETE FROM workflow_templates WHERE id=?", (template_id,)).rowcount)
 
     def forget_claims(self, phrases):
-        """Remove saved instructions containing explicitly forgotten claims."""
         removed=0
         for template in self.list():
             values=[template['name']]+[agent[key] for agent in template['specialists'] for key in ('role','prompt')]

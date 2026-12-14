@@ -1,4 +1,3 @@
-"""Credential-safe connector failures and bounded retries for explicit reads."""
 import asyncio
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime

@@ -1,4 +1,3 @@
-"""Real encryption, persistence compatibility and tamper rejection."""
 import base64
 import hashlib
 import json

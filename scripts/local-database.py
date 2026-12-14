@@ -60,11 +60,7 @@ def docker(*args):
 
 
 def export_snapshot(source, target):
-    """Export a completed native snapshot without Unix chmod on Windows shares.
-
-    The Windows directory ACL controls desktop access. Exclusive creation keeps
-    an existing export safe, and a failed copy removes only its own new file.
-    """
+    """Create a new snapshot without overwriting an existing export."""
     source=Path(source);target=Path(target)
     created=False
     try:

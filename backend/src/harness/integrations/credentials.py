@@ -1,9 +1,3 @@
-"""Versioned dcrypt text envelopes; credential data is JSON, never pickle.
-
-dcrypt's signature includes its RSA private key. Protect the complete signature
-with the existing credential secret instead of writing that key bundle to disk.
-Both encrypted layers bind their contents to the intended credential store.
-"""
 from __future__ import annotations
 
 import base64

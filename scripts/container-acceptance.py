@@ -1,4 +1,3 @@
-"""Run synthetic tests inside the acceptance image, without provider secrets."""
 from pathlib import Path
 import os
 import subprocess

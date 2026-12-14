@@ -1,4 +1,3 @@
-"""HTTP boundary and lifecycle tests; all state is confined to temp dirs."""
 import tempfile
 import unittest
 from dataclasses import replace

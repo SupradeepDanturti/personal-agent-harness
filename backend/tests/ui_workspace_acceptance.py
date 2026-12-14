@@ -1,8 +1,3 @@
-"""Real Chromium workspace settings, keyboard navigation and mobile layout.
-
-Build frontend/dist first; run from backend: python -m tests.ui_workspace_acceptance.
-No real account credentials, external requests or model calls are needed.
-"""
 import json
 from pathlib import Path
 import os

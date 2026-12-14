@@ -1,4 +1,4 @@
-"""Readable projections and bounded context. SQLite is authoritative."""
+"""SQLite is authoritative for managed memory files."""
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -6,7 +6,6 @@ import re
 
 
 async def sync_memory_files(store, workspace, document_cache=None):
-    """Publish managed files using a per-runtime cache of note identities and digests."""
     from harness.knowledge.documents import MemoryDocuments
 
     def snapshot():
@@ -100,12 +99,7 @@ CONTEXT_CHARACTER_LIMIT = 12000
 
 
 def build_context_packet(store, query='', session_id=None):
-    """Build a small reference packet; exact source retrieval remains available as a tool.
-
-    Character limits are deterministic bounds, not token estimates. Recent turns,
-    curated memory and recall each get a share so one large record cannot crowd
-    everything else out. No model or embedding requests are made here.
-    """
+    """Budget recent turns, memory and recall by character count without making model calls."""
     import json
     from harness.knowledge.index import PeopleGraph
     from harness.knowledge.recall import RecallIndex

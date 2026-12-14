@@ -1,9 +1,4 @@
-"""No-I/O loop for isolated unit tests with fake model/HTTP transports.
-
-This loop cannot register sockets or run the application server. Polling permits
-threaded temporary-file work without opening asyncio's loopback wakeup socket.
-Real browser/API/model acceptance tests use the normal production event loop.
-"""
+"""Offline tests cannot register sockets or run an application server."""
 import asyncio
 import selectors
 import time
@@ -12,7 +7,6 @@ import tempfile
 
 
 class RetryTemporaryDirectory(tempfile.TemporaryDirectory):
-    """Windows scanners can briefly hold a just-closed fixture file."""
     def cleanup(self):
         for attempt in range(8):
             try: return super().cleanup()

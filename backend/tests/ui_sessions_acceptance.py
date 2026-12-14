@@ -1,8 +1,3 @@
-"""Real Chromium session UX against isolated SQLite and a synthetic model runner.
-
-Build frontend/dist first, then run: python -m tests.ui_sessions_acceptance.
-No account credentials or real workspace files are used.
-"""
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile

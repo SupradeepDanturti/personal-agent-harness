@@ -1,4 +1,3 @@
-"""Synthetic sign-in site served inside Chromium after the real browser policy."""
 from harness.integrations.browser import BrowserService
 
 FIXTURE_URL = "https://93.184.215.14/"

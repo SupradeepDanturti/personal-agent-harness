@@ -1,4 +1,3 @@
-"""MCP authorization integrated with durable approvals, recall and the API."""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 

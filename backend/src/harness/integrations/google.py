@@ -1,8 +1,3 @@
-"""Google Gmail and Calendar connector using Google's raw HTTP APIs.
-
-New credentials use dcrypt text envelopes. Legacy AES-GCM/TypeScript version-1
-vaults remain readable and migrate on the next successful save.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -44,13 +39,7 @@ _EMAIL_RE = re.compile(r"^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$")
 
 
 class GoogleConnector:
-    """Google OAuth/Gmail/Calendar client. ``begin_auth`` is synchronous;
-    every operation that performs I/O is asynchronous.
-
-    ``http_client`` can be supplied for tests/custom transports. The connector
-    does not close an injected client; internally-created clients are closed by
-    ``disconnect``.
-    """
+    """The caller owns an injected HTTP client. close() releases only a client created here."""
 
     def __init__(self, client_id: str | None, client_secret: str | None,
                  redirect_uri: str, vault_path: Path, encryption_secret: str,
