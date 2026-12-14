@@ -109,8 +109,10 @@ async def connect(provider: str, request: Request):
                         return failure('No compatible OpenCode models were found for this key.')
                 else:
                     return failure('Unknown action')
+            elif action == 'refresh':
+                await login.model_ids(refresh=True)
             elif action == 'connect':
-                model = data.get('model')
+                model = data.get('model', 'gpt-6.1-sol')
                 if not isinstance(model, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}', model):
                     return failure('Enter a valid ChatGPT model ID.')
                 await login.connect(model)
@@ -129,10 +131,9 @@ async def connect(provider: str, request: Request):
 
 @app.get('/v1/models')
 async def models():
-    state = login.status()
     names = ['opencode-'+alias for alias in account().get('models', {})]
-    if state['connected']:
-        names.append('chatgpt-'+state['model'])
+    async with using_provider('chatgpt'):
+        names.extend('chatgpt-'+name for name in await login.model_ids())
     return dict(data=[dict(id=name, object='model') for name in names])
 
 
@@ -153,9 +154,8 @@ async def completion(request: Request):
                     return failure('Connect OpenCode first.')
                 options.update(api_key=saved['key'], api_base=GO_BASE if alias.startswith('go-') else OPENCODE_BASE, model='openai/'+model)
             else:
-                state = login.status()
-                if not state['connected'] or alias != state['model']:
-                    return failure('Connect ChatGPT first.')
+                if alias not in await login.model_ids():
+                    return failure('This ChatGPT model is unavailable. Refresh your account models.')
                 options.update(model='chatgpt/'+alias)
             import litellm
             litellm.suppress_debug_info = True

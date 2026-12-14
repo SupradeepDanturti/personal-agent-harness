@@ -33,6 +33,11 @@ class DeviceLogin:
         self._authenticator = Authenticator(auth_file=str(self._auth_path))
         self._task = None
         self._generation = 0
+        self._catalog_lock = asyncio.Lock()
+        self._models = ()
+        self._checked = None
+        self._retry_at = 0
+        self._catalog_error = None
         self._code = None
         self._error = None
         self._model = self._read(self._model_path).get("model", "")
@@ -51,6 +56,45 @@ class DeviceLogin:
         expiry = self._read(self._auth_path).get("expires_at")
         return not isinstance(expiry, (int, float)) or expiry < time.time() + 600
 
+    async def _fetch_models(self):
+        token = await asyncio.to_thread(self._authenticator.get_access_token)
+        headers = {"Authorization": "Bearer " + token}
+        account_id = self._authenticator.get_account_id(token)
+        if account_id:
+            headers["ChatGPT-Account-Id"] = account_id
+        async with httpx.AsyncClient(timeout=7, trust_env=False, follow_redirects=False) as client:
+            response = await client.get("https://chatgpt.com/backend-api/codex/models",
+                                        params={"client_version": "0.177.3"}, headers=headers)
+            response.raise_for_status()
+            entries = response.json()["models"]
+        if not isinstance(entries, list):
+            raise ValueError("Invalid account catalog")
+        return tuple(dict.fromkeys(item["slug"] for item in entries
+                     if isinstance(item, dict) and item.get("visibility") == "list"
+                     and item.get("supported_in_api") is True and isinstance(item.get("slug"), str)
+                     and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", item["slug"])))
+
+    async def model_ids(self, refresh=False):
+        async with self._catalog_lock:
+            if not self.status()["connected"]:
+                return ()
+            now = time.monotonic()
+            if not refresh and now < self._retry_at:
+                return self._models
+            try:
+                self._models = await self._fetch_models()
+                self._checked = now
+                self._catalog_error = None if self._models else "No eligible models are available on this account."
+                self._retry_at = now + 180
+            except Exception as exc:
+                denied = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)
+                if denied or self._checked is None or now - self._checked > 600:
+                    self._models = ()
+                self._retry_at = now + 15
+                self._catalog_error = ("Reconnect ChatGPT to load models." if denied else
+                                       "Could not update ChatGPT models. Try refreshing the list.")
+            return self._models
+
     def status(self):
         auth = self._read(self._auth_path)
         token = auth.get("access_token")
@@ -59,6 +103,10 @@ class DeviceLogin:
         connected = bool(token and (valid or auth.get("refresh_token")))
         pending = self._task is not None and not self._task.done()
         result = {"connected": connected, "model": self._model, "pending": pending}
+        if connected:
+            result["count"] = len(self._models)
+            if self._catalog_error:
+                result["error"] = self._catalog_error
         if pending and self._code:
             result.update(code=self._code, url="https://auth.openai.com/codex/device")
         if self._error:
@@ -130,6 +178,10 @@ class DeviceLogin:
 
     async def disconnect(self):
         await self.cancel()
+        self._models = ()
+        self._checked = None
+        self._retry_at = 0
+        self._catalog_error = None
         self._auth_path.unlink(missing_ok=True)
         self._model_path.unlink(missing_ok=True)
         self._model = ""
