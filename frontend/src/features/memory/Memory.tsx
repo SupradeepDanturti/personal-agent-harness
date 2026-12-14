@@ -83,7 +83,7 @@ export function Memory({ api, documentId, navigate }: { api: Api; documentId?: s
           />
         </div>
         <p className="section-description">
-          Search by meaning uses GPT-6 Luna and counts toward the token budget.
+          Search by meaning uses the workspace default model and counts toward the token budget.
           Source links and previous revisions are available through Lineage.
         </p>
         <Button

@@ -61,7 +61,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
     """Run one bounded gpt-6-luna agent call and return its text output."""
     proxy = getattr(config, "model", "").startswith("litellm:")
     if not proxy and getattr(config, "model", None) != "gpt-6-luna":
-        raise ValueError("This assistant only supports gpt-6-luna.")
+        raise ValueError("Use gpt-6-luna for native requests or select a connected model.")
     if not proxy and not getattr(config, "api_key", None):
         raise ValueError("Configure OPENAI_API_KEY.")
     caps = capabilities or AgentCapabilities()
@@ -87,13 +87,15 @@ async def run_assistant(config: Any, prompt: str, context: str,
             if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,250}', model):
                 reported_model = model
 
+    chatgpt = config.model.startswith("litellm:account/chatgpt-")
     if proxy:
         from dataclasses import replace
         from harness.integrations.models import proxy_url, selected_config, account_transport, ACCOUNT_PREFIX
         selected_config(config, config.model)
-        if caps.research_stage:
-            raise ValueError('Research requires native hosted web search, which is unavailable for LiteLLM models')
-        caps = replace(caps, web_search=False)
+        if not chatgpt:
+            if caps.research_stage:
+                raise ValueError('Choose a connected ChatGPT model for hosted web research.')
+            caps = replace(caps, web_search=False)
         client_http = AsyncClient(trust_env=False, follow_redirects=False,
                                   transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None)
         client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
@@ -102,7 +104,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
         client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
     if proxy:
         client_http.event_hooks['response'].append(capture_model)
-    provider = OpenAIProvider(openai_client=client, use_responses=not proxy)
+    provider = OpenAIProvider(openai_client=client, use_responses=not proxy or chatgpt)
 
     tools = _build_tools(caps, function_tool, WebSearchTool)
 
@@ -151,7 +153,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
                 return ToolsToFinalOutputResult(is_final_output=True, final_output="")
         return ToolsToFinalOutputResult(is_final_output=False)
 
-    if config.model.startswith("litellm:account/chatgpt-"):
+    if chatgpt and not caps.read_only:
         requested = config.model.removeprefix("litellm:account/chatgpt-")
         if re.fullmatch(r"[A-Za-z0-9._-]{1,101}", requested):
             instructions += (f" This chat requested ChatGPT model {requested}. When asked which model is in use, "

@@ -16,7 +16,7 @@ export function Evidence({ api }: { api: Api }) {
         <h2>Freshness and claim support</h2>
         <p>
           Changes-only research updates are re-read before delivery. Each source
-          has its own observation time and content fingerprint. Luna reviews
+          has its own observation time and content fingerprint. The selected model reviews
           material claims against bounded excerpts; this is support review, not
           independent fact verification.
         </p>

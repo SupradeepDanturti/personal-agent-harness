@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,24 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 login = DeviceLogin()
 account_file = Path(os.environ['CHATGPT_TOKEN_DIR']) / 'opencode.json'
 sessions = {name: asyncio.Lock() for name in ('chatgpt', 'opencode')}
+
+
+in_flight = dict.fromkeys(sessions, 0)
+refresh_lock = asyncio.Lock()
+
+
+@asynccontextmanager
+async def using_provider(provider):
+    async with sessions[provider]:
+        in_flight[provider] += 1
+    try:
+        if provider == 'chatgpt' and login.refresh_due():
+            async with refresh_lock:
+                yield
+        else:
+            yield
+    finally:
+        in_flight[provider] -= 1
 
 
 def account():
@@ -78,7 +97,7 @@ async def connect(provider: str, request: Request):
         return failure('Unknown provider')
     data = await request.json()
     action = data.get('action')
-    if sessions[provider].locked():
+    if sessions[provider].locked() or in_flight[provider]:
         return failure('This provider is busy. Try again after the current request.', 409)
     async with sessions[provider]:
         try:
@@ -117,13 +136,14 @@ async def models():
     return dict(data=[dict(id=name, object='model') for name in names])
 
 
+@app.post('/v1/responses')
 @app.post('/v1/chat/completions')
 async def completion(request: Request):
     data = await request.json()
     provider, _, alias = data.get('model', '').partition('-')
     if provider not in sessions or not alias:
         return failure('Unknown model')
-    async with sessions[provider]:
+    async with using_provider(provider):
         try:
             options = {k: data[k] for k in ('messages','tools','tool_choice','max_tokens','max_completion_tokens','temperature','parallel_tool_calls') if k in data}
             if provider == 'opencode':
@@ -139,7 +159,20 @@ async def completion(request: Request):
                 options.update(model='chatgpt/'+alias)
             import litellm
             litellm.suppress_debug_info = True
-            result = await litellm.acompletion(**options, stream=False, timeout=110, num_retries=0, drop_params=True)
+            if request.url.path == '/v1/responses':
+                if provider != 'chatgpt':
+                    return failure('Hosted research requires ChatGPT.')
+                tools = data.get('tools', [])
+                if not isinstance(tools, list) or any(t.get('type') not in ('function','web_search','web_search_preview') for t in tools):
+                    return failure('Unsupported tool type.')
+                inputs = data['input']
+                if isinstance(inputs, str):
+                    inputs = [dict(role='user', content=inputs)]
+                args = {k:data[k] for k in ('instructions','tools','include','max_output_tokens','tool_choice','parallel_tool_calls') if k in data}
+                result = await litellm.aresponses(model=options['model'], input=inputs, **args,
+                                                  stream=False, timeout=165, num_retries=0, drop_params=True)
+            else:
+                result = await litellm.acompletion(**options, stream=False, timeout=110, num_retries=0, drop_params=True)
             return result.model_dump(mode='json', exclude_none=True)
         except Exception:
             return failure('The selected provider could not complete this turn.', 502)

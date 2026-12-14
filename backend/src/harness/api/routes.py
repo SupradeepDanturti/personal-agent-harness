@@ -26,10 +26,13 @@ async def dispatch(runtime, method, path, body=None, query=None):
             from harness.integrations.models import manage_accounts
             result = await manage_accounts(method, route.removeprefix('/model-accounts'), body)
             return JSONResponse(result, headers={'Cache-Control':'no-store'})
+        if route == '/models/default' and method == 'PUT':
+            model = await runtime.validate_model(body.get('modelId'))
+            runtime.store.set_setting('defaultModelId', model)
+            return JSONResponse({'defaultModelId':model})
         if method == 'GET':
             if route == '/models':
-                from harness.integrations.models import catalog
-                return JSONResponse(await catalog(runtime.config))
+                return JSONResponse(await runtime.model_catalog())
             if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).list())
             if re.fullmatch(r'/spaces/[^/]+',route): return JSONResponse(Spaces(runtime.store,runtime.workspace).read(id_,opened=True))
             if route == '/discovery': return JSONResponse({'items': runtime.discovery.items(query.get('kind'), query.get('dismissed') == 'true'), 'settings': runtime.discovery.settings()})
@@ -38,7 +41,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.context_imports.source(id_))
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
             if re.fullmatch(r'/memory-documents/[^/]+',route): return JSONResponse(runtime.documents.read(id_))
-            if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key or (runtime.config.litellm_base_url and runtime.config.litellm_api_key))})
+            if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key or runtime.default_model.startswith('litellm:'))})
             attachment_match = re.fullmatch(r'/chat-sessions/([^/]+)/attachments/([^/]+)', route)
             if attachment_match:
                 attachment = await runtime.chat_attachments.resolve(*attachment_match.groups(), runtime.workspace, runtime.check_memory_file)
@@ -69,7 +72,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/people/[^/]+/lineage',route): return JSONResponse({'lineage':runtime.people.lineage(id_)})
             if route == '/repairs': return JSONResponse({'repairs':runtime.repairs.list()})
             if route == '/freshness': return JSONResponse({'reports':[json.loads(r[0]) for r in runtime.store.db.execute('SELECT report FROM freshness_reports ORDER BY created_at DESC LIMIT 50')]})
-            if route == '/status': return JSONResponse(dict(local=True, backend='python', runtimeId=runtime.instance_id, model=runtime.config.model,
+            if route == '/status': return JSONResponse(dict(local=True, backend='python', runtimeId=runtime.instance_id, model=runtime.default_model,
                 activity=dict(activeTasks=len(runtime.active), chatBusy=runtime.chat_busy, queuedTasks=runtime.store.task_counts().get('queued', 0)),
                 capabilities=dict(browser=await runtime.browser.status(), google=await runtime.google.status(), workspace=True, docker=runtime.config.docker_enabled),
                 budget=dict(dailyTokenLimit=runtime.config.daily_token_limit, perRunReservation=runtime.config.run_token_reservation, summary=runtime.store.usage_summary(), usage=runtime.store.list_usage())))
@@ -128,6 +131,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(file)
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':
+            if route in ('/tasks','/workflows','/schedules','/hooks') or re.fullmatch(r'/goals/[^/]+/run', route):
+                job_model = body.get('modelId', runtime.default_model)
+                if job_model != runtime.config.model:
+                    await runtime.validate_model(job_model)
+                body = {**body, 'modelId':job_model}
             if route == '/spaces': return JSONResponse(Spaces(runtime.store,runtime.workspace).save(body,owner=True),201)
             if route == '/discovery/settings': return JSONResponse(runtime.discovery.configure(body))
             if re.fullmatch(r'/discovery/[^/]+/feedback', route): return JSONResponse(runtime.discovery.feedback(id_, body.get('feedback')))
@@ -212,7 +220,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 response = await runtime.model(f'Select up to 10 existing memory IDs relevant in meaning to: {query_}. Return ONLY a JSON array of IDs.', dump(memories)[:20000], read_only=True, no_tools=True)
                 ids = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', response))
                 if not isinstance(ids, list): raise ValueError('Semantic search returned an invalid selection')
-                return JSONResponse({'memories': [m for m in memories if m['id'] in ids[:10]], 'mode': 'gpt-6-luna-ranked', 'scope': 'saved memories'})
+                return JSONResponse({'memories': [m for m in memories if m['id'] in ids[:10]], 'mode': runtime.default_model+'-ranked', 'scope': 'saved memories'})
             if route == '/goals':
                 steps=runtime.steps(body.get('steps'))
                 if any(s.get('status')=='completed' for s in steps): raise ValueError('Step completion requires supporting evidence')
@@ -220,9 +228,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/goals/[^/]+/run', route):
                 goal = next((g for g in runtime.store.list_goals() if g['id'] == id_ and g['status'] == 'active'), None)
                 if not goal: raise ValueError('Active goal not found')
-                return JSONResponse(runtime.store.create_task(dict(prompt='Advance this goal using actual tools. Do not mark steps complete without evidence. ' + dump(goal), kind='goal', goalId=id_)), 202)
+                return JSONResponse(runtime.store.create_task(dict(prompt='Advance this goal using actual tools. Do not mark steps complete without evidence. ' + dump(goal), kind='goal', goalId=id_, modelId=job_model)), 202)
             if route == '/schedules': return JSONResponse(runtime.create_schedule(body), 201)
-            if route == '/tasks': return JSONResponse(runtime.store.create_task(dict(prompt=text(body.get('prompt')), kind='dream' if body.get('kind') == 'dream' else 'task')), 202)
+            if route == '/tasks': return JSONResponse(runtime.store.create_task(dict(modelId=job_model, prompt=text(body.get('prompt')), kind='dream' if body.get('kind') == 'dream' else 'task')), 202)
             if re.fullmatch(r'/tasks/[^/]+/cancel', route): return JSONResponse(runtime.cancel_task(id_))
             if re.fullmatch(r'/tasks/[^/]+/retry', route):
                 return JSONResponse(runtime.retry_task(id_), 202)
@@ -276,7 +284,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/hooks':
                 key = text(body.get('eventId'))
                 if not re.fullmatch(r'[\w.-]{1,100}', key, flags=re.ASCII): raise ValueError('A stable eventId is required')
-                return JSONResponse(runtime.store.create_task(dict(id=f'hook-{key}', prompt=text(body.get('prompt')), kind='task')), 202)
+                return JSONResponse(runtime.store.create_task(dict(id=f'hook-{key}', modelId=job_model, prompt=text(body.get('prompt')), kind='task')), 202)
         if method == 'PATCH':
             if re.fullmatch(r'/chat-sessions/[^/]+',route):
                 if body.get('archived') is True and runtime.chat_turns.has_active(id_):

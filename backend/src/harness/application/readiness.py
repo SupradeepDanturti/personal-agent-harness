@@ -183,7 +183,7 @@ async def check_connector(runtime, name, identifier):
 
 
 async def check_model(runtime):
-    if not runtime.config.api_key:
+    if not runtime.config.api_key and runtime.default_model == runtime.config.model:
         return item('unavailable', 'No model credential is configured.', 'Configure OPENAI_API_KEY.'), None
     if not runtime.store.has_usage_capacity(runtime.config.daily_token_limit, runtime.config.run_token_reservation):
         return item('degraded', 'The daily token budget cannot admit another run.', 'Wait for the next budget day or adjust your local budget.'), None
@@ -209,6 +209,14 @@ async def check(runtime, check_name, *, allow_model_usage=False, connector_id=No
         raise ValueError('Confirm that the model check may use model tokens')
     if check_name == 'local':
         report = await local_report(runtime.config)
+        if runtime.default_model != runtime.config.model:
+            try:
+                options = await runtime.model_catalog()
+                ready = any(entry['id'] == runtime.default_model and entry['configured'] for entry in options['models'])
+            except ValueError:
+                ready = False
+            report['checks']['model'] = (item('unverified', 'The selected model is connected.', 'Run the model check to verify access.')
+                                         if ready else item('unavailable', 'The selected model is unavailable.', 'Reconnect it from the chat model picker.'))
     elif check_name == 'model':
         result, usage = await check_model(runtime)
         report = dict(check=check_name, checkedAt=now_ms(), checks={check_name: result})

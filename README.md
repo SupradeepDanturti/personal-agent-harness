@@ -17,7 +17,7 @@ workflow coordination, memory, dreams, scheduling, approvals, browser and
 connectors. FastAPI serves the API and built React UI. Node is used for frontend
 builds and thin command/test clients. The retired backend is in
 `legacy/typescript` for reference; it is not part of the running app.
-Use the chat model picker to switch models for new messages. Choose **Connect models** to sign in from the Docker app with [OpenCode Console or ChatGPT through LiteLLM](docs/model-gateway.md). Selection is per chat in this browser tab and survives reload until disconnect. Queued turns keep their original choice. Switching providers shares the context for future requests with the chosen provider, including relevant history, attached content and tool results.
+Use the chat model picker to switch models for new messages. Choose **Connect models** to sign in from the Docker app with [OpenCode Console or ChatGPT through LiteLLM](docs/model-gateway.md). Choosing a model also sets the default for new work. A connected ChatGPT account supports chat, deep research, subagents and scheduled workflows without an OpenAI API key. Queued turns, jobs and their descendants keep their original choice. Switching providers shares the context for future requests with the chosen provider, including relevant history, attached content and tool results.
 
 No VM is provisioned. Cloudflare deployment is deferred.
 
@@ -83,7 +83,7 @@ Chat can also create this team using the `workflow` operation.
 Concurrency can be lower when token reservations temporarily fill the daily
 budget; queued siblings wait for capacity to be released.
 
-All stages use GPT-6 Luna and read-only tools. They cannot send messages, change
+All stages use the selected model and read-only tools. They cannot send messages, change
 files/memory, create approvals or spawn more agents. Verification is a model
 review with source tools, not a guarantee that every claim is true.
 
@@ -100,7 +100,7 @@ output. Inspect with `GET /api/workflows/:id`; use POST to `/:id/cancel` or
 `/:id/retry`. Default teams use `{prompt,specialists?:[{role,prompt}]}` instead.
 
 After restarting the updated server, run `npm --prefix frontend run test:workflows` in another
-terminal. It makes four short real GPT-6 Luna calls using synthetic assignments
+terminal. It makes four short real model calls using synthetic assignments
 and checks stage results, attempts and one final receipt. Records remain for
 inspection. Component tests use an injected runner; they do not prove live model
 execution.
@@ -171,7 +171,7 @@ vault and the assistant browser profile are preserved.
 | Workspace | Confined text/Markdown/CSV/JSON/HTML artifacts and reviewed procedures; optional Docker-only scripts |
 
 There is no fallback to a different model. Model-based semantic ranking and
-summary generation use GPT-6 Luna too. Token reservations are conservative
+summary generation use the selected workspace model. Token reservations are conservative
 admission control, not a guaranteed dollar cap, and hosted search can incur
 additional provider charges. Unknown usage remains reserved rather than refunded.
 

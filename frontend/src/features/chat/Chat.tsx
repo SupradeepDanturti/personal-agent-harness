@@ -65,7 +65,7 @@ function displayTitle(session?: Item) {
   return txt(session?.title) || "Untitled chat";
 }
 
-export function Chat({ api, model, sessionId, messageId, onSelect }: {
+export function Chat({ api, sessionId, messageId, onSelect }: {
   api: Api;
   model: string;
   sessionId?: string;
@@ -79,6 +79,8 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
   const [models, setModels] = useState<Item[]>([]);
   const [defaultModelId, setDefaultModelId] = useState("gpt-6-luna");
   const [modelsError, setModelsError] = useState("");
+  const [savingModel, setSavingModel] = useState(false);
+  const [modelNotice, setModelNotice] = useState("");
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsRevision, setModelsRevision] = useState(0);
   useEffect(() => {
@@ -509,7 +511,7 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
             <button type="button" disabled={disabled || !current || preparingReply} onClick={() => updateSession({ archived: !readOnly })}>{readOnly ? "Restore chat" : "Archive chat"}</button>
           </div>
         </div>
-        <Feedback loading={loading} error={error} notice={!modelConfigured && !selectedModel?.configured && !modelsLoading ? "Set up your model API key in the local workspace configuration, then restart the server to send messages." : undefined} />
+        <Feedback loading={loading} error={error} notice={!modelConfigured && !selectedModel?.configured && !modelsLoading ? "Connect a model from the model menu to send messages." : undefined} />
         {draft.warning && <Feedback notice={draft.warning} />}
         {renaming && <form className="chat-rename" onSubmit={(event) => { event.preventDefault(); if (title.trim()) updateSession({ title: title.trim() }); }}>
           <label className="native-field">Chat title<input aria-label="Chat title" maxLength={100} value={title} disabled={disabled} onChange={(event) => setTitle(event.target.value)} autoFocus /></label>
@@ -597,12 +599,22 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
               <Commands disabled={disabled} focus={() => composer.current?.focus()}
                 findChat={() => mobile ? setChatsOpen(true) : chatSearch.current?.focus()}
                 findMessage={() => { setFinding(true); messageSearch.current?.focus(); }} />
-              <label className="composer-model-picker"><span className="visually-hidden">Model for this chat</span><select aria-label="Model for this chat" aria-describedby="chat-model-status" value={modelId} disabled={disabled || !selected || readOnly || modelsLoading || Boolean(requestDraft.value)} onChange={(event) => {
+              <label className="composer-model-picker"><span className="visually-hidden">Model for this chat</span><select title="Also sets the default for new chats and background jobs" aria-label="Model for this chat" aria-describedby="chat-model-status" value={modelId} disabled={disabled || !selected || readOnly || modelsLoading || savingModel || Boolean(requestDraft.value)} onChange={(event) => {
                 if (event.target.value === "setup") { setModelSetupOpen(true); modelSetup.current?.showModal(); }
-                else modelDraft.write(event.target.value);
+                else {
+                  const next = event.target.value;
+                  modelDraft.write(next);
+                  setSavingModel(true);
+                  setModelNotice("");
+                  void api("/models/default", { modelId: next }, "PUT").then(() => {
+                    setDefaultModelId(next);
+                  }).catch(() => {
+                    setModelNotice("Only this chat changed. Could not save the default for new jobs.");
+                  }).finally(() => setSavingModel(false));
+                }
               }}>
-                {!selectedModel && <option value={modelId}>{modelId === defaultModelId ? model || "GPT-6 Luna" : modelId}{modelId !== defaultModelId ? " · unavailable" : ""}</option>}
-                {modelsError && modelId !== defaultModelId && <option value={defaultModelId}>GPT-6 Luna · Native</option>}
+                {!selectedModel && <option value={modelId}>{modelId === "gpt-6-luna" ? "GPT-6 Luna" : modelId}{modelId !== defaultModelId ? " · unavailable" : ""}</option>}
+                {modelsError && modelId !== defaultModelId && <option value={defaultModelId}>{defaultModelId}</option>}
                 {models.map((entry) => <option key={txt(entry.id)} value={txt(entry.id)} disabled={entry.configured !== true}>{txt(entry.label)} · {txt(entry.provider)}{entry.configured !== true ? " · setup needed" : ""}</option>)}
                 <option value="setup">Connect models…</option>
               </select></label>
@@ -617,7 +629,8 @@ export function Chat({ api, model, sessionId, messageId, onSelect }: {
           </dialog>
           <div id="chat-model-status" className="composer-model-status" role="status">
             {modelsLoading ? "Loading models…" : modelsError ? <>{modelsError} <button type="button" onClick={() => setModelsRevision((value) => value + 1)}>Retry models</button></> : modelUnavailable ? "This model is unavailable. Choose a configured model to send." : null}
-            {selectedModel?.supportsResearch === false && " Hosted web research is unavailable for this model. Use the native model for subagents and schedules."}
+            {selectedModel?.supportsResearch === false && " Hosted web research is unavailable for this model. Choose ChatGPT for deep research."}
+            {modelNotice && <span role="alert">{modelNotice}</span>}
             {requestDraft.value && " Model is fixed while this send is awaiting confirmation."}
           </div>
           {context && <details className="chat-context"><summary>Last request context: {Number(context.characters).toLocaleString()} / {Number(context.limit).toLocaleString()} characters</summary>

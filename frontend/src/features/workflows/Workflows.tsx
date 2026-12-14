@@ -1,3 +1,4 @@
+import { useJobModel, modelName } from "../../components/JobModel";
 import { useState } from "react";
 import { Button } from "../../components/controls";
 import { type Api } from "../../api/client";
@@ -19,6 +20,7 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
   const resource = useResource(api, workflowId ? `/workflows/${encodeURIComponent(workflowId)}` : "/workflows", true);
   const templates = useResource(api, "/workflow-templates", true);
   const action = useAction(resource.reload);
+  const job = useJobModel(api);
   const templateAction = useAction(templates.reload);
   const [templateName, setTemplateName] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("");
@@ -117,20 +119,22 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
           <p>Templates save team assignments only. Review the team and enter a goal before starting a workflow.</p>
           <p>
             Specialists work in parallel. A verifier reviews their findings,
-            then a synthesizer writes one answer. All agents use GPT-6 Luna with
+            then a synthesizer writes one answer. All agents use the selected model with
             read-only tools. Results arrive in Inbox.
           </p>
+          {job.picker}
           <Button
             label="Start workflow"
             variant="primary"
             isDisabled={
               action.busy ||
               !prompt.trim() ||
-              !validSpecialists
+              job.blocked || !validSpecialists
             }
             onClick={() =>
               void action.run(async () => {
                 await api("/workflows", {
+                  modelId: job.modelId,
                   prompt: prompt.trim(),
                   specialists,
                 });
@@ -158,7 +162,7 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
                 </div>
                 <div className="record-meta">
                   <span>{time(item.createdAt)}</span>
-                  <span>GPT-6 Luna · up to 2 agents concurrently</span>
+                  <span>{modelName(item.modelId) || "Workspace default"} · up to 2 agents concurrently</span>
                 </div>
                 {blockedStages.length > 0 && (
                   <p role="status">
