@@ -12,6 +12,7 @@
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.13",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

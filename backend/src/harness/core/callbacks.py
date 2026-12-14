@@ -1,4 +1,3 @@
-"""Invoke synchronous or asynchronous application callbacks."""
 import inspect
 from typing import Any, Callable
 

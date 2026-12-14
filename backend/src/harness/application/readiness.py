@@ -1,4 +1,3 @@
-"""Explicit runtime diagnostics and the shared offline setup doctor."""
 import asyncio
 from contextlib import closing
 from datetime import datetime, timedelta, timezone

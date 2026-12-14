@@ -26,17 +26,21 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm run check
-      - run: npm run build
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.14'
           enable-cache: true
-      - name: Install backend and browser for local UI acceptance
+      - name: Enforce AGENTS.md comment rules across the repository
         working-directory: .
         run: |
           uv sync --all-packages --locked
-          uv run --locked --directory backend playwright install --with-deps chromium
+          uv run --locked --project backend python -m unittest scripts.test_check_comments
+          uv run --locked --project backend python scripts/check_comments.py
+      - run: npm run check
+      - run: npm run build
+      - name: Install browser for local UI acceptance
+        working-directory: .
+        run: uv run --locked --directory backend playwright install --with-deps chromium
       - name: Exercise local UI, HTTP, SQLite and restart persistence
         working-directory: .
         run: uv run --locked --directory backend python -u -m tests.ui_acceptance

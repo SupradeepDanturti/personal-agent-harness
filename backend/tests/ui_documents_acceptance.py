@@ -1,4 +1,3 @@
-"""Document tools -> real SQLite/files -> Chromium review -> persistent restart."""
 import json
 from datetime import datetime, timezone
 import re

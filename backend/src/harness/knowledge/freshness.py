@@ -1,4 +1,3 @@
-"""Bounded source re-reading and claim support review before selective delivery."""
 import hashlib
 import json
 import re

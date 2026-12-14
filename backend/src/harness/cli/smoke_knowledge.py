@@ -1,4 +1,3 @@
-"""Live local acceptance without account writes or provider credentials."""
 import asyncio
 import json
 import secrets

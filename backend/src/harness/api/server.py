@@ -1,4 +1,3 @@
-"""Local HTTP server with an explicit, strict container network mode."""
 from __future__ import annotations
 
 import hmac
@@ -19,8 +18,6 @@ PUBLIC_PATHS = frozenset(("/health", "/oauth/google/callback"))
 
 
 class RequestGuards:
-    """Validate loopback Host, cap streamed bodies, and add baseline headers."""
-
     def __init__(self, app: ASGIApp, port: int, allowed_hosts: tuple[str, ...] = ()):
         self.app = app
         self.loopback_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}

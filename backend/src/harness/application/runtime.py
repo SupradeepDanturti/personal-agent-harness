@@ -1,4 +1,3 @@
-"""Python-owned agent loop, memory, approvals, workflows and background scheduler."""
 import asyncio
 import hashlib
 import json

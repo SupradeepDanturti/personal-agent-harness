@@ -1,4 +1,3 @@
-"""Dedicated, policy constrained Playwright browser for the harness."""
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +29,6 @@ class ManualBrowserError(ValueError):
 
 
 def is_public_browser_address(address: str) -> bool:
-    """Return true only for ordinary globally routable addresses."""
     try:
         ip = ipaddress.ip_address(address.strip().strip("[]").split("%")[0])
     except ValueError:

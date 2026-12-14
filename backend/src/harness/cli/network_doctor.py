@@ -1,4 +1,3 @@
-"""Read-only OS DNS diagnostics for the actual Python runtime."""
 import os
 import socket
 import sys

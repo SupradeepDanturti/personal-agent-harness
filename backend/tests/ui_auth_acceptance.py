@@ -1,7 +1,3 @@
-"""Chromium authentication recovery against an isolated real API and synthetic token.
-
-Build frontend/dist, then run from backend: python -m tests.ui_auth_acceptance.
-"""
 from pathlib import Path
 import tempfile
 import unittest

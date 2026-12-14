@@ -1,8 +1,3 @@
-"""OpenAI Agents SDK adapter for the local assistant runtime.
-
-The SDK is imported inside ``run_assistant`` so domain and workflow tests can run
-without importing optional model dependencies.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +16,6 @@ from harness.core.callbacks import _invoke
 
 
 def _citation_urls(value: Any) -> set[str]:
-    """Find Responses API url_citation annotations in SDK raw response items."""
     found: set[str] = set()
     visited = 0
 
@@ -58,7 +52,6 @@ def _citation_urls(value: Any) -> set[str]:
 async def run_assistant(config: Any, prompt: str, context: str,
                         capabilities: AgentCapabilities | None = None, *,
                         client_options: dict[str, Any] | None = None) -> str:
-    """Run one bounded gpt-6-luna agent call and return its text output."""
     proxy = getattr(config, "model", "").startswith("litellm:")
     if not proxy and getattr(config, "model", None) != "gpt-6-luna":
         raise ValueError("Use gpt-6-luna for native requests or select a connected model.")

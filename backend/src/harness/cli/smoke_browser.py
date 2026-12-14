@@ -1,4 +1,3 @@
-"""Live Python Playwright acceptance against an explicitly chosen public URL."""
 import asyncio
 import sys
 from urllib.parse import urlsplit

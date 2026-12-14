@@ -1,4 +1,3 @@
-"""Sourced agent-chosen Markdown documents; SQLite owns every readable copy."""
 import hashlib
 import json
 import re

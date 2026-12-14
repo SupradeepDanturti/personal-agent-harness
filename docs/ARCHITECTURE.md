@@ -9,7 +9,10 @@ the current commands.
 
 The current implementation runs on the user's computer. **There is no VM.**
 Cloudflare remains a later deployment adapter, not a dependency of local startup.
-All language-model requests use GPT-6 Luna, including memory ranking and summaries.
+The native route uses GPT-6 Luna. Chat, subagents, workflows and research can
+also use a selected [connected model](model-gateway.md). The runner imports
+the Agents SDK when a run starts so workflow tests can load the runtime
+without initializing the SDK.
 See [Cloudflare adapter contracts](CLOUDFLARE-ADAPTERS.md) for the hosted
 authority, failure semantics, and migration plan.
 
@@ -72,10 +75,11 @@ the checkout root, independent of the launch directory, or from `HARNESS_ROOT`.
 `.assistant/assistant.sqlite` owns conversation history, memories, revision
 lineage, goals, task state, schedules, approvals, inbox, usage and audit events.
 The raw transcript, summary, curated memory and current prompt are distinct.
-Saved-memory search supports keywords or bounded GPT-6 Luna ranking. A separate
-FTS5 index covers every retained message; semantic history search expands queries
-and ranks candidates with Luna. It is not a vector embedding index. Sourced
-people/group revisions, relationships, repairs and freshness reports share SQLite.
+Saved-memory search supports keywords or ranking with the workspace default
+model. A separate FTS5 index covers every retained message. Semantic history
+search uses the requested model or the workspace default to expand queries
+and rank candidates. SQLite also stores revisions to people and groups,
+relationships, repairs and freshness reports.
 
 `.assistant/browser-profile` belongs only to the assistant. It never opens the
 user's everyday browser data. Cookies persist; tab identities can change when

@@ -1,4 +1,3 @@
-"""Bounded tool operations and OpenAI Agents SDK tool schemas."""
 import json
 from typing import Any, Literal
 
@@ -17,7 +16,6 @@ OPERATIONS = (
 
 
 def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any) -> list[Any]:
-    """Create SDK tools synchronously so schemas can be validated in unit tests."""
     tools: list[Any] = []
     if not caps.read_only and caps.react_to_message:
         @function_tool(name_override="react_to_message", description_override=(

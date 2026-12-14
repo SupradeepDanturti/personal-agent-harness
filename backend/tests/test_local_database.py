@@ -1,4 +1,3 @@
-"""Actual SQLite snapshot/migration checks; no running user state is accessed."""
 import importlib.util
 from pathlib import Path
 import sqlite3

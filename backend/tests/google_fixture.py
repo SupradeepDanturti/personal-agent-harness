@@ -1,4 +1,3 @@
-"""Synthetic Google transport shared by unit and real-local-UI acceptance tests."""
 import base64
 import hashlib
 import json

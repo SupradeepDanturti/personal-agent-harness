@@ -1,4 +1,3 @@
-"""Model-free retrieval over retained local work, with source-synchronized FTS."""
 import re
 
 from harness.knowledge.documents import MemoryDocuments

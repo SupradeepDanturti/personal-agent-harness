@@ -1,4 +1,3 @@
-"""Reject accidentally tracked local credentials/state; never read their contents."""
 from pathlib import PurePosixPath
 import subprocess
 import sys

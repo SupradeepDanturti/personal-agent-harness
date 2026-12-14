@@ -1,4 +1,3 @@
-"""Full retained-history retrieval, sourced people graph and durable repairs."""
 import json
 import re
 import time
@@ -220,7 +219,6 @@ class RepairQueue:
 
 
 def forget_knowledge(db, memory, phrases, source_ids=()):
-    """Remove graph copies by provenance and exact text; FTS follows message triggers."""
     sources = {memory['id'], 'memory:' + memory['id'], *source_ids}
     for row in db.execute('SELECT * FROM people_nodes').fetchall():
         versions = [r[0] for r in db.execute('SELECT snapshot FROM people_versions WHERE node_id=?', (row['id'],))]

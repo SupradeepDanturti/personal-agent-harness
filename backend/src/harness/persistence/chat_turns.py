@@ -1,4 +1,3 @@
-"""Durable chat requests and their links to the conversation and model run."""
 import json
 import re
 

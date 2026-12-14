@@ -1,4 +1,3 @@
-"""Shared formatting, clock and credential-safe error helpers."""
 from contextvars import ContextVar
 import json
 import re

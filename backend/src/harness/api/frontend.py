@@ -1,4 +1,3 @@
-"""Optional static UI adapter; the API does not depend on frontend source code."""
 from pathlib import Path
 
 from fastapi import FastAPI, Request

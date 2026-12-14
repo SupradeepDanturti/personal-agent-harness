@@ -1,4 +1,3 @@
-"""Local settings; credentials never appear in status output."""
 from dataclasses import dataclass
 import os
 from pathlib import Path
