@@ -222,7 +222,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 if not isinstance(ids, list): raise ValueError('Semantic search returned an invalid selection')
                 return JSONResponse({'memories': [m for m in memories if m['id'] in ids[:10]], 'mode': runtime.default_model+'-ranked', 'scope': 'saved memories'})
             if route == '/goals':
-                steps=runtime.steps(body.get('steps'))
+                steps=runtime.steps(body.get('steps'), creating=True)
                 if any(s.get('status')=='completed' for s in steps): raise ValueError('Step completion requires supporting evidence')
                 return JSONResponse(runtime.store.create_goal(dict(title=body.get('title'), description=body.get('description',''), steps=steps,parentId=body.get('parentId'))), 201)
             if re.fullmatch(r'/goals/[^/]+/run', route):

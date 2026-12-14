@@ -90,6 +90,40 @@ class ProjectRuntimeTests(OfflineAsyncCase):
     asyncTearDown=runtime_fixture.RuntimeTests.asyncTearDown
     runner=runtime_fixture.RuntimeTests.runner
     request=runtime_fixture.RuntimeTests.request
+
+    async def test_malformed_steps_leave_goal_and_revision_unchanged(self):
+        goal = await self.runtime.operate('goals', dict(action='create', title='Festival', steps=['Book hall']))
+        original = self.runtime.store.list_goals()
+        path = '/goals/' + goal['id']
+        for steps in (None, 'Book hall', {}, False, [None], ['OK', 42], [[]], [{'title': 'Missing ID'}]):
+            with self.subTest(steps=steps):
+                patch = dict(title='Changed', steps=steps, expectedRevision=goal['revision'])
+                with self.assertRaises(ValueError):
+                    await self.runtime.operate('goals', dict(action='update', id=goal['id'], **patch))
+                self.assertEqual(self.runtime.store.list_goals(), original)
+                status, _ = await self.request(path, patch, 'PATCH')
+                self.assertEqual(status, 400)
+                self.assertEqual(self.runtime.store.list_goals(), original)
+        renamed = await self.runtime.operate('goals', dict(action='update', id=goal['id'], title='Kites'))
+        self.assertEqual(renamed['steps'], goal['steps'])
+        changed = await self.runtime.operate('goals', dict(action='update', id=goal['id'], steps=['Send invites']))
+        self.assertEqual(changed['steps'][0]['status'], 'pending')
+        self.assertEqual(changed['steps'][0]['title'], 'Send invites')
+        cleared = await self.runtime.operate('goals', dict(action='update', id=goal['id'], steps=[]))
+        self.assertEqual(cleared['steps'], [])
+
+    async def test_invalid_goal_creation_never_saves_a_partial_list(self):
+        for steps in ('Book hall', {}, 0, [None], ['OK', False]):
+            with self.subTest(steps=steps):
+                body = dict(title='Festival', steps=steps)
+                with self.assertRaises(ValueError):
+                    await self.runtime.operate('goals', dict(action='create', **body))
+                status, _ = await self.request('/goals', body)
+                self.assertEqual(status, 400)
+        self.assertEqual(self.runtime.store.list_goals(), [])
+        created = await self.runtime.operate('goals', dict(action='create', title='Festival', steps=None))
+        self.assertEqual(created['steps'], [])
+
     async def test_real_agent_creates_sourced_goal_child_document_artifact_space_and_title(self):
         observed={}
         async def runner(config,prompt,context,caps):

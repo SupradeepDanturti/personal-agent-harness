@@ -407,8 +407,13 @@ class Runtime:
             self.model_tasks.pop(key, None)
 
     @staticmethod
-    def steps(value):
-        if not isinstance(value, list): return []
+    def steps(value, *, creating=False):
+        if creating and value is None:
+            return []
+        if not isinstance(value, list) or len(value) > 100:
+            raise ValueError('Invalid goal steps')
+        if any(not isinstance(step, (str, dict)) for step in value):
+            raise ValueError('Invalid goal step')
         return [dict(id=str(uuid4()), title=step, status='pending') if isinstance(step, str) else step for step in value]
 
     def check_memory_file(self, path):
@@ -529,12 +534,14 @@ class Runtime:
         if operation == 'goals':
             if action == 'create':
                 if set(args)-{'action','title','description','steps','parentId'}: raise ValueError('Invalid goal create fields')
-                return self.store.create_goal(dict(title=args.get('title'), description=args.get('description',''),parentId=args.get('parentId'),steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'))]),origin)
+                return self.store.create_goal(dict(title=args.get('title'), description=args.get('description',''),parentId=args.get('parentId'),steps=[{**s, 'status': 'pending'} for s in self.steps(args.get('steps'), creating=True)]),origin)
             if action == 'update':
                 if set(args)-{'action','id','title','description','status','steps','parentId','expectedRevision'}: raise ValueError('Invalid goal update fields')
-                if args.get('status') == 'completed' or any(s.get('status') == 'completed' for s in self.steps(args.get('steps'))): raise ValueError('Goal completion requires supporting evidence')
                 patch={k:v for k,v in args.items() if k not in ('action','id')}
-                if 'steps' in patch: patch['steps']=self.steps(patch['steps'])
+                if 'steps' in patch:
+                    patch['steps'] = self.steps(patch['steps'])
+                if patch.get('status') == 'completed' or any(s.get('status') == 'completed' for s in patch.get('steps', [])):
+                    raise ValueError('Goal completion requires supporting evidence')
                 return self.store.update_goal(text(args.get('id')),patch)
             if action!='list': raise ValueError('Unknown goal action')
             return {'goals': self.store.list_goals()}
