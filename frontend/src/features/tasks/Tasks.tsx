@@ -1,3 +1,4 @@
+import { useJobModel, modelName } from "../../components/JobModel";
 import { useState } from "react";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
@@ -24,6 +25,7 @@ export function Tasks({
   if (pages.length) params.set("before", pages[pages.length - 1]);
   const resource = useResource(api, selected ? `/tasks/${encodeURIComponent(selected)}` : `/tasks?${params}`, true);
   const action = useAction(resource.reload);
+  const job = useJobModel(api);
   const [prompt, setPrompt] = useState("");
   const [editing, setEditing] = useState("");
   const [memory, setMemory] = useState("");
@@ -41,11 +43,11 @@ export function Tasks({
           <Button
             label="Run a dream"
             variant="secondary"
-            isDisabled={action.busy}
+            isDisabled={action.busy || job.blocked}
             onClick={() =>
               void action.run(() =>
                 api("/tasks", {
-                  kind: "dream",
+                  kind: "dream", modelId: job.modelId,
                   prompt:
                     "Consolidate recent activity into evidence-backed memories.",
                 }),
@@ -54,6 +56,7 @@ export function Tasks({
           />
         }
       >
+        {job.picker}
         <div className="inline-form">
           <TextInput
             label="Background task"
@@ -64,10 +67,10 @@ export function Tasks({
           <Button
             label="Start task"
             variant="primary"
-            isDisabled={action.busy || !prompt.trim()}
+            isDisabled={action.busy || job.blocked || !prompt.trim()}
             onClick={() =>
               void action.run(async () => {
-                await api("/tasks", { kind: "task", prompt: prompt.trim() });
+                await api("/tasks", { kind: "task", modelId: job.modelId, prompt: prompt.trim() });
                 setPrompt("");
               })
             }
@@ -101,6 +104,7 @@ export function Tasks({
               <div className="task-heading">
                 <p>{txt(item.prompt)}</p>
                 <Status value={item.status} />
+                {Boolean(item.modelId) && <small>{modelName(item.modelId)}</small>}
               </div>
               <div className="record-meta">
                 <span>{txt(item.kind)}</span>

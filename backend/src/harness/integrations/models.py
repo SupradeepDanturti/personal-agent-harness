@@ -7,6 +7,7 @@ import httpx
 
 DEFAULT_MODEL_ID = 'gpt-6-luna'
 ACCOUNT_PREFIX = 'litellm:account/'
+CHATGPT_PREFIX = ACCOUNT_PREFIX + 'chatgpt-'
 SOCKET = Path('/run/harness-models/service.sock')
 LOCAL = 'http://localhost'
 
@@ -51,7 +52,7 @@ async def account_models():
             alias = entry['id']
             for prefix, provider in (('opencode-go-', 'OpenCode Go'), ('opencode-credits-', 'OpenCode credits'), ('chatgpt-', 'ChatGPT')):
                 if alias.startswith(prefix):
-                    yield dict(id=ACCOUNT_PREFIX+alias, label=alias[len(prefix):], provider=provider, configured=True, supportsResearch=False)
+                    yield dict(id=ACCOUNT_PREFIX+alias, label=alias[len(prefix):], provider=provider, configured=True, supportsResearch=provider == 'ChatGPT')
                     break
 
 
@@ -102,5 +103,6 @@ async def catalog(config):
                     provider = 'OpenCode' if alias.startswith('opencode-') else 'ChatGPT' if alias.startswith('chatgpt-') else 'LiteLLM'
                     models.append(dict(id='litellm:' + alias, label=alias, provider=provider, configured=True, supportsResearch=False))
         except Exception:
-            raise ValueError('LiteLLM model discovery failed. Check proxy configuration and availability.') from None
+            if not any(m['id'].startswith(ACCOUNT_PREFIX) for m in models):
+                raise ValueError('LiteLLM model discovery failed. Check proxy configuration and availability.') from None
     return dict(models=models, defaultModelId=DEFAULT_MODEL_ID)

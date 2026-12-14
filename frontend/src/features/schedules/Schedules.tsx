@@ -1,3 +1,4 @@
+import { useJobModel, modelName } from "../../components/JobModel";
 import { useState } from "react";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
@@ -11,6 +12,7 @@ import { NightlyDreamSettings } from "./NightlyDreamSettings";
 export function Schedules({ api }: { api: Api }) {
   const resource = useResource(api, "/schedules");
   const action = useAction(resource.reload);
+  const job = useJobModel(api);
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState("once");
   const [kind, setKind] = useState("task");
@@ -24,7 +26,9 @@ export function Schedules({ api }: { api: Api }) {
   const items = list(resource.data, "schedules").filter(item => item.id !== "nightly-dream");
   const save = () =>
     void action.run(async () => {
+      if (job.blocked) return;
       const payload: Item = {
+        modelId: job.modelId,
         prompt: prompt.trim(),
         kind,
         timezone,
@@ -55,6 +59,7 @@ export function Schedules({ api }: { api: Api }) {
         title="Make time for it"
         actions={<Refresh reload={resource.reload} />}
       >
+        {job.picker}
         <form
           className="stack-form"
           onSubmit={(event) => {
@@ -143,7 +148,7 @@ export function Schedules({ api }: { api: Api }) {
           <Button
             label="Create schedule"
             variant="primary"
-            isDisabled={action.busy || !prompt.trim()}
+            isDisabled={action.busy || job.blocked || !prompt.trim()}
             onClick={save}
           />
         </form>
@@ -159,6 +164,7 @@ export function Schedules({ api }: { api: Api }) {
             <div className="record-body">
               <p>{txt(item.prompt)}</p>
               <div className="record-meta">
+                {Boolean(item.modelId) && <span>{modelName(item.modelId)}</span>}
                 <Status value={item.status} />
                 <span>
                   {item.cron

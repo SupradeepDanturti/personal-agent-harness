@@ -161,7 +161,7 @@ class NightlyDreams:
             if self.db.execute('SELECT 1 FROM nightly_dreams WHERE day=?', (day,)).fetchone():
                 return
             task_id = f'{SCHEDULE_ID}-{day}'
-            self.store.create_task(dict(id=task_id, prompt=PROMPT, kind='dream'))
+            self.store.create_task(dict(id=task_id, prompt=PROMPT, kind='dream', modelId=self.store.get_setting('defaultModelId') or 'gpt-6-luna'))
             self.db.execute('INSERT INTO nightly_dreams VALUES (?,?,?,?,NULL)', (day, task_id, zone.key, scheduled_at))
 
         return self.store._tx(work)
@@ -200,7 +200,7 @@ class NightlyDreams:
         revision = self.store.revision()
         epoch = runtime.privacy_epoch
         sources = self.source_packet()
-        if not runtime.config.api_key:
+        if not runtime.config.api_key and (task.get('modelId') or runtime.default_model) == runtime.config.model:
             raise ValueError('Configure OPENAI_API_KEY in .dev.vars to run nightly dreams')
         if not self.settings()['nightlyDreamEnabled']:
             raise ValueError('Nightly dreams are disabled')

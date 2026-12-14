@@ -91,6 +91,7 @@ class LocalStore:
             CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,status TEXT NOT NULL,steps TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,prompt TEXT NOT NULL,kind TEXT NOT NULL,parent_id TEXT,goal_id TEXT,status TEXT NOT NULL,result TEXT,error TEXT,attempts INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,definition TEXT NOT NULL,created_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS job_models(kind TEXT NOT NULL,job_id TEXT NOT NULL,model_id TEXT,PRIMARY KEY(kind,job_id));
             CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,prompt TEXT NOT NULL,next_run_at INTEGER NOT NULL,interval_seconds INTEGER,cron TEXT,timezone TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,task_id TEXT,kind TEXT NOT NULL,payload TEXT NOT NULL,summary TEXT NOT NULL,digest TEXT NOT NULL,status TEXT NOT NULL,expires_at INTEGER NOT NULL,result TEXT,error TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS approval_preflight(approval_id TEXT PRIMARY KEY);
@@ -263,14 +264,21 @@ class LocalStore:
                     cur=self.db.execute('DELETE FROM messages WHERE id=?',(src.removeprefix('message:'),)); removed+=cur.rowcount
             self.db.execute("UPDATE settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='memory_revision'"); return dict(revision=self.revision(),forgottenMemoryId=id,removedSourceMessages=removed,rawHistoryRetained=not include_source_messages,managedCopiesRemoved=True,limitation='Exact recorded claim text and known source IDs only; unrelated paraphrases, backups and external copies are not guaranteed erased.')
         return self._tx(work)
+    def _job_model(self,kind,id):
+        row=self.db.execute('SELECT model_id FROM job_models WHERE kind=? AND job_id=?',(kind,id)).fetchone()
+        return row['model_id'] if row else None
+    def _save_job_model(self,kind,id,model_id):
+        self.db.execute('INSERT INTO job_models VALUES (?,?,?) ON CONFLICT(kind,job_id) DO UPDATE SET model_id=excluded.model_id',(kind,id,model_id))
     def create_task(self,input):
+        return self._tx(lambda: self._insert_task(input))
+    def _insert_task(self,input):
         id=input.get('id') or _id(); old=self.get_task(id)
         if input.get('kind') is not None and input['kind'] not in ('task','dream','goal'): raise ValueError('Invalid task kind')
         if old:
-            if old['prompt']!=input['prompt'] or old['kind']!=input.get('kind','task'): raise ValueError('Task ID conflicts with another request')
+            if old['prompt']!=input['prompt'] or old['kind']!=input.get('kind','task') or ('modelId' in input and old['modelId']!=input['modelId']): raise ValueError('Task ID conflicts with another request')
             return old
-        now=_now(); self.db.execute('INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)',(id,_req(input['prompt'],'Task prompt'),input.get('kind','task'),input.get('parentId'),input.get('goalId'),'queued',None,None,0,now,now)); return self.get_task(id)
-    def _task(self,r): return dict(id=r['id'],prompt=r['prompt'],kind=r['kind'],parentId=r['parent_id'],goalId=r['goal_id'],status=r['status'],result=r['result'],error=r['error'],attempts=r['attempts'],createdAt=r['created_at'],updatedAt=r['updated_at'])
+        now=_now(); self.db.execute('INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)',(id,_req(input['prompt'],'Task prompt'),input.get('kind','task'),input.get('parentId'),input.get('goalId'),'queued',None,None,0,now,now)); self._save_job_model('task',id,input.get('modelId')); return self.get_task(id)
+    def _task(self,r): return dict(modelId=self._job_model('task',r['id']),id=r['id'],prompt=r['prompt'],kind=r['kind'],parentId=r['parent_id'],goalId=r['goal_id'],status=r['status'],result=r['result'],error=r['error'],attempts=r['attempts'],createdAt=r['created_at'],updatedAt=r['updated_at'])
     def get_task(self,id):
         r=self.db.execute('SELECT * FROM tasks WHERE id=?',(id,)).fetchone(); return self._task(r) if r else None
     def list_tasks(self,limit=100): return [self._task(r) for r in self._rows('SELECT * FROM tasks ORDER BY created_at DESC,rowid DESC LIMIT ?',max(1,min(1000,limit)))]
@@ -361,14 +369,14 @@ class LocalStore:
             return dict(requeued=max(0,requeued-held)+resumed,failed=failed,uncertain=uncertain,preflightRejected=len(rejected))
         return self._tx(work)
     def create_workflow(self,input):
-        d=validate_workflow(input); id='workflow-'+_id(); now=_now()
+        model_id=input.get('modelId'); d=validate_workflow({k:v for k,v in input.items() if k!='modelId'}); id='workflow-'+_id(); now=_now()
         def work():
-            self.create_task({'id':id,'prompt':d['prompt']})
-            for n in d['nodes']: self.create_task({'id':workflow_task_id(id,n['id']),'prompt':n['prompt'],'parentId':id})
-            self.db.execute('INSERT INTO workflows VALUES (?,?,?)',(id,canonical_json(d),now)); return {**d,'id':id,'createdAt':now}
+            self.create_task({'id':id,'prompt':d['prompt'],'modelId':model_id})
+            for n in d['nodes']: self.create_task({'id':workflow_task_id(id,n['id']),'prompt':n['prompt'],'parentId':id,'modelId':model_id})
+            self.db.execute('INSERT INTO workflows VALUES (?,?,?)',(id,canonical_json(d),now)); return {**d,'id':id,'createdAt':now,'modelId':model_id}
         return self._tx(work)
     def get_workflow(self,id):
-        r=self.db.execute('SELECT * FROM workflows WHERE id=?',(id,)).fetchone(); return {**json.loads(r['definition']),'id':id,'createdAt':r['created_at']} if r else None
+        r=self.db.execute('SELECT * FROM workflows WHERE id=?',(id,)).fetchone(); return {**json.loads(r['definition']),'id':id,'createdAt':r['created_at'],'modelId':self._job_model('task',id)} if r else None
     def list_workflows(self): return [self.get_workflow(r[0]) for r in self._rows('SELECT id FROM workflows ORDER BY created_at DESC')]
     def child_tasks(self, parent_id):
         return [self._task(row) for row in self._rows(
@@ -388,7 +396,7 @@ class LocalStore:
             count = self.db.execute('SELECT count(*) FROM tasks WHERE parent_id=?', (parent_id,)).fetchone()[0]
             if count >= 3:
                 raise ValueError('Subtask limit reached')
-            return self.create_task({'prompt': prompt, 'parentId': parent_id, 'kind': 'task'})
+            return self.create_task({'prompt': prompt, 'parentId': parent_id, 'kind': 'task', 'modelId': parent['modelId']})
         return self._tx(work)
 
     def cancel_task_tree(self, root_id):
@@ -410,18 +418,22 @@ class LocalStore:
             return ids
         return self._tx(work)
     def save_schedule(self,input):
+        return self._tx(lambda: self._insert_schedule(input))
+    def _insert_schedule(self,input):
         id=input.get('id') or _id(); now=_now(); nxt=_time(input['runAt']); interval=input.get('intervalSeconds')
         if interval is not None and (not isinstance(interval,int) or interval<60): raise ValueError('Schedule interval must be at least 60 seconds')
         if input.get('cron') and interval is not None: raise ValueError('Choose cron or interval, not both')
         from zoneinfo import ZoneInfo
-        ZoneInfo(input.get('timezone','UTC')); self.db.execute("INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,next_run_at=excluded.next_run_at,interval_seconds=excluded.interval_seconds,cron=excluded.cron,timezone=excluded.timezone,kind=excluded.kind,status='active',updated_at=excluded.updated_at",(id,_req(input['prompt'],'Schedule prompt'),nxt,interval,input.get('cron'),input.get('timezone','UTC'),input.get('kind','task'),'active',now,now)); return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
-    def _schedule(self,r): return dict(id=r['id'],prompt=r['prompt'],nextRunAt=r['next_run_at'],intervalSeconds=r['interval_seconds'],cron=r['cron'],timezone=r['timezone'],kind=r['kind'],status=r['status'],createdAt=r['created_at'],updatedAt=r['updated_at'])
+        ZoneInfo(input.get('timezone','UTC')); self.db.execute("INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,next_run_at=excluded.next_run_at,interval_seconds=excluded.interval_seconds,cron=excluded.cron,timezone=excluded.timezone,kind=excluded.kind,status='active',updated_at=excluded.updated_at",(id,_req(input['prompt'],'Schedule prompt'),nxt,interval,input.get('cron'),input.get('timezone','UTC'),input.get('kind','task'),'active',now,now)); self._save_job_model('schedule',id,input.get('modelId')); return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
+    def _schedule(self,r): return dict(modelId=self._job_model('schedule',r['id']),id=r['id'],prompt=r['prompt'],nextRunAt=r['next_run_at'],intervalSeconds=r['interval_seconds'],cron=r['cron'],timezone=r['timezone'],kind=r['kind'],status=r['status'],createdAt=r['created_at'],updatedAt=r['updated_at'])
     def list_schedules(self): return [self._schedule(r) for r in self._rows('SELECT * FROM schedules ORDER BY next_run_at')]
     def update_schedule(self,id,patch):
         r=self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone()
         if not r: raise ValueError('Schedule not found')
         n={**self._schedule(r),**patch}; self.db.execute('UPDATE schedules SET next_run_at=?,status=?,updated_at=? WHERE id=?',(n['nextRunAt'],n['status'],_now(),id)); return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
-    def delete_schedule(self,id): self.db.execute('DELETE FROM schedules WHERE id=?',(id,))
+    def delete_schedule(self,id):
+        self.db.execute('DELETE FROM schedules WHERE id=?',(id,))
+        self.db.execute("DELETE FROM job_models WHERE kind='schedule' AND job_id=?",(id,))
     def dispatch_occurrence(self,schedule_id,now,next_run_at):
         def work():
             r=self.db.execute('SELECT * FROM schedules WHERE id=?',(schedule_id,)).fetchone()
@@ -429,7 +441,7 @@ class LocalStore:
             s=self._schedule(r)
             if s['status']!='active' or s['nextRunAt']>now: return None
             if next_run_at is not None and next_run_at<=s['nextRunAt']: raise ValueError('Next occurrence must advance the schedule')
-            t=self.create_task({'id':f"schedule-{s['id']}-{s['nextRunAt']}",'prompt':s['prompt'],'kind':s['kind']}); self.db.execute('UPDATE schedules SET next_run_at=?,status=?,updated_at=? WHERE id=?',(next_run_at or s['nextRunAt'],'completed' if next_run_at is None else 'active',_now(),schedule_id)); return t
+            t=self.create_task({'id':f"schedule-{s['id']}-{s['nextRunAt']}",'prompt':s['prompt'],'kind':s['kind'],'modelId':s['modelId']}); self.db.execute('UPDATE schedules SET next_run_at=?,status=?,updated_at=? WHERE id=?',(next_run_at or s['nextRunAt'],'completed' if next_run_at is None else 'active',_now(),schedule_id)); return t
         return self._tx(work)
     def create_approval(self,input):
         id=_id(); now=_now(); expires=_time(input['expiresAt']) if input.get('expiresAt') is not None else now+3600000

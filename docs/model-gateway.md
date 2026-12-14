@@ -13,7 +13,9 @@ Close the dialog and select a connected model. **Disconnect** removes that provi
 
 Open the model picker in the composer. Choose **Connect models** and then **Refresh models** after setup. Changing models affects future messages in this chat tab. The selected provider receives the message and its context, which can include previous messages from other models, remembered information, attachments and tool results. Use a new chat when appropriate and review what you share. Keys stay on the server.
 
-Gateway chat supports ordinary replies, reaction-only replies and function tools. Native GPT-6 Luna handles hosted research, specialist workflows, semantic history searches and model schedules. Select it explicitly for those features. An unavailable gateway choice blocks sending until you choose an available model or reconnect. Saved Markdown reports can still be converted to HTML locally.
+A connected ChatGPT subscription can run chat, subagents, workflows, hosted web research, scheduled tasks and semantic retrieval without an OpenAI API key. Choose your model in chat to set the workspace default for new work. The task, workflow and schedule forms allow a different selection for an individual run. Every stage, retry and scheduled occurrence keeps the model saved when its job was created. Legacy jobs without a saved selection use the workspace default. A disconnected provider must be reconnected to continue its jobs.
+
+Hosted web research is supported on the built-in ChatGPT connection and native OpenAI route. Other LiteLLM chat models can run tasks and workflows with function tools. They cannot use the hosted search workflow. Connected tools such as Google still need their own authorizations. The local token budget and provider plan limits still apply.
 
 ## Optional standalone LiteLLM proxy
 

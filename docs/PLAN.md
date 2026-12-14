@@ -24,7 +24,7 @@ Workflow orchestration is implemented locally: validated DAGs, parallel
 specialists, dependency joins, verifier and synthesis agents, persisted stage
 results, bounded retries reusing successful stages, cancellation, and a single
 final inbox answer. Chat can create teams; the Workflows UI exposes progress,
-results and controls. All stages are read-only GPT-6 Luna runs. In the historical
+results and controls. All stages use the selected model with read-only tools. In the historical
 live workflow check, the specialists, verifier and synthesizer ran once each,
 consumed dependency results where applicable and
 recorded one final inbox receipt. See the [verification ledger](VERIFICATION.md)

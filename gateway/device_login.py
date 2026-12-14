@@ -47,6 +47,10 @@ class DeviceLogin:
         except (OSError, ValueError):
             return {}
 
+    def refresh_due(self):
+        expiry = self._read(self._auth_path).get("expires_at")
+        return not isinstance(expiry, (int, float)) or expiry < time.time() + 600
+
     def status(self):
         auth = self._read(self._auth_path)
         token = auth.get("access_token")
@@ -130,4 +134,3 @@ class DeviceLogin:
         self._model_path.unlink(missing_ok=True)
         self._model = ""
         return self.status()
-

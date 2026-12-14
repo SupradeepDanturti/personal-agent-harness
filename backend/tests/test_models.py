@@ -107,6 +107,74 @@ class ModelRuntimeTests(unittest.IsolatedAsyncioTestCase):
         caps.on_usage(1, 1)
         return 'Synthetic result'
 
+    async def test_chatgpt_without_api_key_pins_research_and_reports(self):
+        self.config.api_key = ''
+        account = 'litellm:account/chatgpt-example'
+        with patch('harness.integrations.models.SOCKET') as socket, patch('harness.integrations.models.catalog', return_value=dict(models=[dict(id=account, configured=True)])):
+            socket.is_socket.return_value = True
+            response = await self.runtime.dispatch('GET', '/api/models')
+            self.assertEqual(json.loads(response.body)['defaultModelId'], account)
+            self.assertTrue(json.loads((await self.runtime.dispatch('GET','/api/chat-sessions')).body)['modelConfigured'])
+            turn, waiter = self.runtime.submit_chat(dict(requestId='account-report', message='Do deep research on batteries with examples'))
+            await waiter
+            graph = self.runtime.store.list_workflows()[0]
+            self.assertEqual(graph['modelId'], account)
+            self.runtime.store.set_setting('defaultModelId', 'litellm:opencode-alpha')
+            for node in graph['nodes']:
+                task = self.runtime.store.get_task(graph['id']+':'+node['id'])
+                self.assertEqual(task['modelId'],account)
+                await self.runtime.run_task(task)
+                self.assertEqual(self.runtime.store.get_task(task['id'])['status'],'completed')
+            self.runtime.advance_workflows()
+            self.assertEqual(self.seen,[account]*4)
+            view = self.runtime.workflow_view(graph)
+            self.assertTrue(view['reportPath'].endswith('.md'))
+            self.assertEqual(self.runtime.chat_turns.get(turn['id'])['status'],'succeeded')
+
+    async def test_default_jobs_delegation_occurrences_and_retry_keep_origin(self):
+        route = 'litellm:opencode-alpha'
+        with patch('harness.integrations.models.catalog',return_value=dict(models=[dict(id=route, configured=True)])):
+            changed = await self.runtime.dispatch('PUT','/api/models/default',dict(modelId=route))
+            self.assertEqual(json.loads(changed.body)['defaultModelId'],route)
+            response = await self.runtime.dispatch('POST','/api/tasks',dict(prompt='Check options'))
+            parent = json.loads(response.body)
+            self.assertEqual(parent['modelId'],route)
+            plan = self.runtime.create_schedule(dict(prompt='Check schedule', runAt=1999999999999))
+            workflow = self.runtime.create_workflow(dict(prompt='Evaluate designs'))
+            invalid = await self.runtime.dispatch('PUT','/api/models/default',dict(modelId='litellm:unknown'))
+            self.assertEqual(invalid.status_code,400)
+            self.assertEqual(self.runtime.default_model,route)
+            await self.runtime.dispatch('PUT','/api/models/default',dict(modelId='gpt-6-luna'))
+        store = self.runtime.store
+        child = store.create_delegated_task(parent['id'],'Compare results')
+        occurrence = store.dispatch_occurrence(plan['id'], 2000000000000, None)
+        for job in [child, occurrence, *store.workflow_tasks(workflow['id'])]:
+            self.assertEqual(job['modelId'],route)
+        await self.runtime.run_task(child)
+        await self.runtime.run_task(occurrence)
+        self.assertEqual(self.seen,[route,route])
+        store.update_task(parent['id'],dict(status='running'))
+        store.update_task(parent['id'],dict(status='failed',error='Test retry'))
+        self.runtime.retry_task(parent['id'])
+        self.assertEqual(store.get_task(parent['id'])['modelId'],route)
+
+    async def test_chat_created_job_ignores_model_override_in_tool_arguments(self):
+        route = 'litellm:opencode-alpha'
+        async def runner(config, prompt, context, caps):
+            if not caps.read_only:
+                await caps.operate('workflow', json.dumps(dict(action='create',prompt='Check model',modelId='gpt-6-luna')))
+                await caps.operate('delegate', json.dumps(dict(prompt='Second opinion',modelId='gpt-6-luna')))
+            caps.on_usage(1,1)
+            return 'Created'
+        self.runtime.runner = runner
+        _, waiter = self.runtime.submit_chat(dict(requestId='team',message='Use specialists',modelId=route))
+        await waiter
+        graphs = self.runtime.store.list_workflows()
+        self.assertEqual(len(graphs),2)
+        for graph in graphs:
+            self.assertEqual(graph['modelId'],route)
+            self.assertTrue(all(t['modelId']==route for t in self.runtime.store.workflow_tasks(graph['id'])))
+
     async def test_queued_turns_keep_their_own_models(self):
         first, waiter = self.runtime.submit_chat(dict(requestId='proxy', message='Hello', modelId='litellm:chatgpt-beta'))
         second, next_waiter = self.runtime.submit_chat(dict(requestId='native', message='Hello again'))

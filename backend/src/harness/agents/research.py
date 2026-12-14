@@ -170,7 +170,7 @@ class ChatResearch:
         if not conversion and re.search(r'\b(?:as|in|into|output|an?) (?:an? )?html\b|\bhtml (?:artifact|report|file)\b', message, re.I):
             with_html(graph)
         def work():
-            workflow = create_workflow(graph)
+            workflow = create_workflow({**graph, 'modelId': turn['modelId']})
             identifier = workflow['id']
             self.db.execute('INSERT INTO chat_research VALUES (?,?)', (identifier, turn['id']))
             kind = 'HTML' if graph['output'] == 'render-html' else 'Markdown'
