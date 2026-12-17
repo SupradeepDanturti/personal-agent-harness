@@ -1,7 +1,7 @@
 import hashlib, json, os, sqlite3, time, uuid, re, sys
 from decimal import Decimal
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from harness.agents.workflows import validate_workflow, workflow_task_id
 from harness.knowledge.index import initialize_knowledge, forget_knowledge, invalidate_knowledge
 from harness.knowledge.sessions import initialize_sessions, ChatSessions, DEFAULT_SESSION_ID
@@ -640,7 +640,16 @@ class LocalStore:
             now=_now(); day=datetime.fromtimestamp(now/1000,timezone.utc).strftime('%Y-%m-%d')
             if limit:
                 used=self.db.execute("SELECT COALESCE(SUM(CASE WHEN status='reserved' THEN reserved_tokens ELSE input_tokens+output_tokens END),0) FROM usage WHERE day=?",(day,)).fetchone()[0]
-                if used+reserve_tokens>limit: raise ValueError('Daily token budget exceeded')
+                if used+reserve_tokens>limit:
+                    reset = datetime.fromisoformat(day).date() + timedelta(days=1)
+                    guidance = ('Send again after the reset or when enough reserved tokens are released.'
+                                if reserve_tokens <= limit else
+                                'A full day cannot cover one run. Adjust the local limit or reservation before sending again.')
+                    raise ValueError(
+                        f'Local daily token budget exceeded. {max(0, limit-used):,} tokens available, '
+                        f'{reserve_tokens:,} required per run. The provider was not contacted. '
+                        f'Budget resets on {reset} at 00:00 UTC. {guidance}'
+                    )
             self.db.execute('INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)',(_req(run_id,'Run ID',200),day,reserve_tokens,0,0,'reserved',now,now)); return self._usage(self.db.execute('SELECT * FROM usage WHERE run_id=?',(run_id,)).fetchone())
         return self._tx(work)
     def _usage(self,r): return dict(runId=r['run_id'],day=r['day'],reservedTokens=r['reserved_tokens'],inputTokens=r['input_tokens'],outputTokens=r['output_tokens'],status=r['status'],createdAt=r['created_at'],updatedAt=r['updated_at'])

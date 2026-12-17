@@ -11,7 +11,7 @@ import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
 import { ModelAccounts } from "./ModelAccounts";
 import { ChatApprovals } from "../approvals/ChatApprovals";
-import { Commands } from "./Commands";
+import { ChatActions, Commands } from "./Commands";
 import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
 const markdownPlugins = [remarkGfm];
@@ -72,6 +72,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
   messageId?: string;
   onSelect: (id?: string, replace?: boolean, messageId?: string) => void;
 }) {
+  const shell = useContext(ChatActions);
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
   const modelSetup = useRef<HTMLDialogElement>(null);
@@ -563,7 +564,11 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                     <span>Queued</span>
                     <button type="button" aria-label={`Remove queued message ${index + 1}`} disabled={disabled} onClick={() => cancelTurn(turn)}>Remove</button>
                   </div>}
-                  {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}</p> : null}
+                  {turn?.error ? <p className="task-error" role="status">{txt(turn.error)}
+                    {shell && txt(turn.error).startsWith("Local daily token budget exceeded.") && (
+                      <> <button type="button" onClick={shell.settings}>View workspace usage</button></>
+                    )}
+                  </p> : null}
                   <div className="chat-message-actions">
                     {requested && txt(response?.modelId).startsWith("litellm:") && !message.research && <details className="message-model">
                       <summary>{reported || "Requested " + requested}</summary>
