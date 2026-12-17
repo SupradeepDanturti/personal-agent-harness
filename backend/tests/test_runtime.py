@@ -49,6 +49,19 @@ class RuntimeTests(OfflineAsyncCase):
             await self.runtime.tick()
             for _ in range(12): await asyncio.sleep(0)
 
+    async def test_chat_reservation_boundary(self):
+        self.config.daily_token_limit = 1009
+        await self.request('/chat', dict(requestId='first-run', message='First'))
+        await self.request('/chat', dict(requestId='blocked-run', message='Second'))
+        blocked = self.runtime.chat_turns.get('blocked-run')
+        self.assertEqual(blocked['status'], 'failed')
+        self.assertIn('Local daily token budget exceeded. 999 tokens available, 1,000 required', blocked['error'])
+        self.assertIn('00:00 UTC', blocked['error'])
+        self.assertEqual(len(self.runtime.store.list_usage()), 1)
+        self.config.daily_token_limit = 1010
+        await self.request('/chat', dict(requestId='exact-run', message='Third'))
+        self.assertEqual(self.runtime.chat_turns.get('exact-run')['status'], 'succeeded')
+
     async def test_chat_memory_and_usage(self):
         async def runner(config, prompt, context, caps):
             await caps.remember('Synthetic preference'); caps.on_usage(12, 9); return 'Stored result'
