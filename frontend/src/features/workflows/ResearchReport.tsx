@@ -87,6 +87,19 @@ export function ReportDownload({ api, path, inPanel = false }: { api: Api; path:
 export function ResearchReport({ api, research }: { api: Api; research: Item }) {
   const id = txt(research.workflowId);
   const [current, setCurrent] = useState<Item | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  async function retry() {
+    setRetrying(true);
+    setRetryError("");
+    try {
+      setCurrent(await api("/workflows/" + encodeURIComponent(id) + "/retry", {}));
+    } catch (error) {
+      setRetryError(String(error));
+    } finally {
+      setRetrying(false);
+    }
+  }
   const item = current ?? research;
   const status = txt(item.status);
   const stages = list(item, "nodes");
@@ -113,6 +126,8 @@ export function ResearchReport({ api, research }: { api: Api; research: Item }) 
       <a href={workspaceUrl("Workflows", id)}>View research workflow</a>
       <span>{item.unavailable ? "Reconnecting…" : item.modelBudget ? "Waiting for model budget" : status}{stages.length ? ` · ${done}/${stages.length} stages` : ""}</span>
     </div>
+    {status === "failed" && <Button label="Retry report" isDisabled={retrying} onClick={() => void retry()} />}
+    {retryError && <span role="alert">{retryError}</span>}
     {Boolean(item.reportPath) && <ReportDownload api={api} path={txt(item.reportPath)} />}
   </div>;
 }

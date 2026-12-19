@@ -58,8 +58,23 @@ def report_path(workflow_id, output='answer'):
     return f'reports/{workflow_id}.{suffix}'
 
 
+def report_reference(message):
+    match = re.fullmatch(
+        r'(?:(?:can|could|would) you )?(?:please )?(?:turn|convert|render|export|save|put|make) '
+        r'(?!(?:an?|new|another) )(?:(?:this|that|the|my|our) )?(?P<topic>[\w.+-]+(?: [\w.+-]+)*? )?'
+        r'(?:research report|report|research)(?: (?:on|about) (?P<subject>[\w.+ -]+?))?'
+        r'(?: (?:from|in) this (?:chat|conversation))? (?:as|in|into|to) (?:an? )?(?:readable |standalone )?html'
+        r'(?: (?:artifact|file|page|report|format))?'
+        r'(?: with (?:both |all )?(?:examples|links|citations)(?: and (?:the )?(?:original )?(?:links|citations))?)?'
+        r'(?:[.,]? (?:keep the (?:markdown original|original markdown)|let me open it here|please))*[.!?]*',
+        ' '.join(message.lower().split()))
+    if match:
+        return (match['topic'] or match['subject'] or '').strip()
+    return None
+
+
 def html_followup(message):
-    return bool(re.fullmatch(
+    return report_reference(message) is not None or bool(re.fullmatch(
         r'(?:(?:can|could|would) you )?(?:please )?(?:(?:write|make|save|create|export|convert|render|give me|put|turn|redo) )?'
         r'(?:(?:it|this|that|the|an?|as|in|into|to|me|report|research|results|artifact|i mean|file|a standalone) )*'
         r'html(?: (?:file|artifact|report|format|page|instead|please))*[.!?]*',
@@ -186,25 +201,65 @@ class ChatResearch:
     def conversion(self, turn, message):
         if turn['attachmentIds'] or not html_followup(message):
             return None
+        topic = report_reference(message)
+        reply = turn['replyToMessageId']
+        if topic is not None or reply:
+            rows = self.db.execute("""
+                SELECT r.workflow_id, t.assistant_message_id, w.status, m.content, substr(w.result,1,200) AS heading
+                FROM chat_research r JOIN chat_turns t ON t.id=r.turn_id
+                JOIN messages m ON m.id=t.user_message_id JOIN tasks w ON w.id=r.workflow_id
+                JOIN workflows f ON f.id=r.workflow_id
+                WHERE t.session_id=? AND m.rowid < (SELECT rowid FROM messages WHERE id=?)
+                AND (? IS NULL OR t.assistant_message_id=? OR t.user_message_id=?)
+                AND json_extract(f.definition,'$.output')='answer' ORDER BY m.rowid DESC
+            """, (turn['sessionId'], turn['userMessageId'], reply, reply, reply))
+            terms = set(re.findall(r'\w+', topic or ''))
+            matches = []
+            for row in rows:
+                title = (row['heading'] or '').partition('\n')[0].strip('# ') or row['content']
+                if terms <= set(re.findall(r'\w+', (title + ' ' + row['content']).lower())):
+                    matches.append((row, title))
+                    if len(matches) == 6:
+                        break
+            if len(matches) > 1 and not topic and re.search(r'\b(?:this|that)\b', message, re.I):
+                previous = self.store.list_messages(1, session_id=turn['sessionId'], for_agent=True,
+                                                    before_message=turn['userMessageId'])
+                if previous and previous[0]['id'] == matches[0][0]['assistant_message_id']:
+                    matches = matches[:1]
+            if len(matches) > 1:
+                choices = '\n'.join(f"- {title[:100]} ({row['status']})" for row, title in matches)
+                return 'Which report should I convert? Reply to its message with "Convert this report to HTML."\n' + choices
+            if matches:
+                row, title = matches[0]
+                if row['status'] != 'completed':
+                    return f"The report is {row['status']}. Once complete, reply to it with 'Convert this report to HTML.'"
+                return self.html_graph(message, report_path(row['workflow_id']))
+            if topic is not None:
+                return 'I could not find that Markdown report here. Reply to the report with "Convert this report to HTML."'
+            return None
         recent = self.store.list_messages(8, session_id=turn['sessionId'], for_agent=True,
                                           before_message=turn['userMessageId'])
-        if turn['replyToMessageId']:
-            recent = [{'role': 'assistant', 'id': turn['replyToMessageId'], 'content': ''}]
         self.attach(recent)
         for item in reversed(recent):
             if item['role'] != 'assistant':
                 continue
             source = item.get('research', {}).get('reportPath')
             if source and source.endswith('.md'):
-                return with_html(dict(prompt=message, output='report-source', nodes=[
-                    dict(id='report-source', role='Read saved report', prompt=source, dependsOn=[])]))
+                return self.html_graph(message, source)
             if source and source.endswith('.html'):
                 continue
             if not item['content'].lstrip().lower().startswith(('```html', '``` html', '<!doctype html', '<html')):
                 break
         return None
 
+    def html_graph(self, message, source):
+        return with_html(dict(prompt=message, output='report-source', nodes=[
+            dict(id='report-source', role='Read saved report', prompt=source, dependsOn=[])]))
+
     def dispatch(self, turn, message, create_workflow, chat_turns, conversion=None):
+        if isinstance(conversion, str):
+            chat_turns.complete(turn['id'], conversion)
+            return
         graph = conversion or report_workflow(message)
         if not conversion and re.search(r'\b(?:as|in|into|output|an?) (?:an? )?html\b|\bhtml (?:artifact|report|file)\b', message, re.I):
             with_html(graph)
