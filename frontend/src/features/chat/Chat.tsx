@@ -74,23 +74,20 @@ function readTurns(data: Item) {
 }
 
 function replyQuotes(messages: Item[], messageTurns: Map<unknown, Item>) {
-  const sources = new Map<unknown, Item>();
-  const quotes = new Map<unknown, string>();
+  const sources = new Map<unknown, Item[]>();
   let mostRecentUser: unknown;
   for (const message of messages) {
     if (message.role === "user") {
       mostRecentUser = message.id;
       const turn = messageTurns.get(message.id) ?? obj(message.turn);
-      if (turn.assistantMessageId) sources.set(turn.assistantMessageId, message);
+      const id = turn.assistantMessageId;
+      if (id) sources.set(id, [...(sources.get(id) ?? []), message]);
     } else {
-      const source = sources.get(message.id);
-      if (source && source.id !== mostRecentUser) {
-        const excerpt = txt(source.content ?? source.text).trim().replace(/\s+/g, " ");
-        if (excerpt) quotes.set(message.id, excerpt.length > 96 ? excerpt.slice(0, 95) + "â€¦" : excerpt);
-      }
+      const group = sources.get(message.id);
+      if (group?.length === 1 && group[0].id === mostRecentUser) sources.delete(message.id);
     }
   }
-  return quotes;
+  return sources;
 }
 
 function displayTitle(session?: Item) {
@@ -186,7 +183,10 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
   const loading = loadingSessions || Boolean(selected && loadedSelection !== selected);
   const disabled = busy || loading || Boolean(selected && (sessionId ?? "legacy") !== selected);
   const messageTurns = new Map(turns.map((turn) => [turn.userMessageId, turn]));
-  const responseTurns = new Map(turns.filter(turn => turn.assistantMessageId).map(turn => [turn.assistantMessageId, turn]));
+  const responseTurns = new Map<unknown, Item>();
+  for (const turn of turns) {
+    if (turn.assistantMessageId && !responseTurns.has(turn.assistantMessageId)) responseTurns.set(turn.assistantMessageId, turn);
+  }
   const quotes = replyQuotes(messages, messageTurns);
   const runningTurn = turns.find((turn) => turn.status === "running");
   const queuedCount = turns.filter((turn) => turn.status === "queued").length;
@@ -578,7 +578,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
               const response = responseTurns.get(message.id);
               const requested = txt(response?.modelId).replace(/^litellm:(account\/)?/, "");
               const reported = txt(obj(response?.context).reportedModel);
-              const quote = quotes.get(message.id);
+              const group = quotes.get(message.id);
               const sources = new Map(list(message, "citations").map(source => [txt(source.id), txt(source.sessionId)]));
               const explicitReply = obj(turn.replyTo);
               return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index} data-message-id={txt(message.id)} tabIndex={-1} data-highlighted={message.id === messageId || undefined}>
@@ -586,7 +586,13 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                 <div className="message-body"><div className="message-author">{message.role === "user" ? "You" : "Assistant"}</div>
                   <div className="message-bubble">
                     {turn.replyToMessageId ? <button type="button" className="chat-reply-quote" disabled={!explicitReply.id} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(explicitReply.id))}>{explicitReply.id ? `Reply to ${txt(explicitReply.content).slice(0, 96)}` : "Reply target no longer available"}</button> : null}
-                    {quote && <p className="chat-reply-quote">Reply to <q>{quote}</q></p>}
+                    {group?.map(source => {
+                      const excerpt = txt(source.content ?? source.text).trim().replace(/\s+/g, " ");
+                      return <button type="button" key={txt(source.id)} className="chat-reply-quote"
+                        onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(source.id))}>
+                        Reply to <q>{excerpt.length > 96 ? excerpt.slice(0, 95) + "…" : excerpt}</q>
+                      </button>;
+                    })}
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
                       <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} rehypePlugins={[citationPlugin(sources)]} components={{
                         ...markdownComponents,

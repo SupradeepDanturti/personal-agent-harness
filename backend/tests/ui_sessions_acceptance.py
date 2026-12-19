@@ -387,6 +387,64 @@ class SessionUIAcceptance(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_related_messages_share_one_reply_after_reload(self):
+        release = threading.Event()
+        movies = 'Add Interstellar to my movie list'
+        dramas = 'Add Goblin to my K-drama list'
+        writes = []
+
+        async def runner(config, prompt, context, caps):
+            caps.on_usage(1, 1)
+            if prompt.startswith('Classify follow-up'):
+                return json.dumps({'add': json.loads(prompt.split('\n', 1)[1])['id']})
+            if prompt.startswith('Combine replies'):
+                return 'Added Interstellar and Goblin.'
+            if prompt == movies:
+                while not release.is_set():
+                    await asyncio.sleep(0.02)
+            writes.append(prompt)
+            return 'Added ' + prompt.split()[1]
+
+        def factory(config, store):
+            store.set_setting('nightlyDreamEnabled', False)
+            return Runtime(config, store=store, runner=runner)
+
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', database_dir=root / 'sqlite', port=0,
+                            token=TOKEN, encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, factory) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    composer = page.get_by_label('Message your assistant')
+                    log = page.get_by_role('log', name='Conversation')
+                    for message in (movies, dramas):
+                        composer.fill(message)
+                        page.get_by_role('button', name='Send message', exact=True).click()
+                        expect(log.get_by_text(message, exact=True)).to_be_visible()
+                    expect(log.get_by_text('Queued', exact=True)).to_be_visible()
+                    release.set()
+                    reply = log.locator('.assistant-message')
+                    expect(reply).to_contain_text('Added Interstellar and Goblin.')
+                    page.reload()
+                    expect(log.locator('article')).to_have_count(3)
+                    expect(reply).to_have_count(1)
+                    links = reply.locator('.chat-reply-quote')
+                    expect(links).to_have_count(2)
+                    expect(links.first).to_contain_text(movies)
+                    expect(links.last).to_contain_text(dramas)
+                    links.first.click()
+                    expect(page.get_by_text('Return to latest messages', exact=True)).to_be_visible()
+                    self.assertEqual(writes, [movies, dramas])
+                finally:
+                    release.set()
+                    browser.close()
+
     def test_chat_queue_and_reactions_survive_chat_switch_and_reload(self):
         release = threading.Event()
         calls = []
