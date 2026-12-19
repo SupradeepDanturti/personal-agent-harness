@@ -31,49 +31,6 @@ def temporary_workspace():
 
 
 class SessionUIAcceptance(unittest.TestCase):
-    def test_html_sources_are_outside_the_preview(self):
-        async def runner(config, prompt, context, caps):
-            caps.on_usage(1, 1)
-            if caps.research_stage == 'answer':
-                return '[API](https://example.org/api) [Again](https://example.org/api) ![Image](https://example.org/img)'
-            caps.on_evidence(['https://example.org/api'])
-            return 'Notes'
-
-        with temporary_workspace() as folder:
-            root = Path(folder)
-            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
-                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
-                            frontend_dir=ROOT / 'frontend/dist')
-            with sync_playwright() as playwright, serve(config, lambda cfg, store: Runtime(cfg, store=store, runner=runner)) as origin:
-                browser = playwright.chromium.launch()
-                try:
-                    page = browser.new_page()
-                    requests = []
-                    page.context.route('https://example.org/**', lambda route: (requests.append(route.request.url), route.fulfill(body='API')))
-                    page.goto(origin)
-                    page.get_by_label('Workspace access token').fill(TOKEN)
-                    page.get_by_role('button', name='Connect workspace', exact=True).click()
-                    composer = page.get_by_label('Message your assistant')
-                    composer.fill('Deep research on parks as an HTML report')
-                    composer.press('Enter')
-                    page.get_by_role('button', name='Open research artifact').click(timeout=25000)
-                    sources = page.get_by_role('region', name='Sources')
-                    link = sources.get_by_role('link')
-                    expect(link).to_have_text('API (example.org)')
-                    expect(link).to_have_attribute('rel', 'noopener noreferrer')
-                    frame = page.frame_locator('iframe[title="HTML artifact preview"]')
-                    expect(frame.locator('a')).to_have_count(2)
-                    expect(frame.locator('[href]')).to_have_count(0)
-                    self.assertEqual(requests, [])
-                    link.focus()
-                    with page.context.expect_page() as opened:
-                        page.keyboard.press('Enter')
-                    opened.value.wait_for_load_state()
-                    self.assertEqual(requests, ['https://example.org/api'])
-                    self.assertTrue(opened.value.evaluate("!window.opener && !document.referrer"))
-                finally:
-                    browser.close()
-
     def test_edit_preview_and_quote_an_artifact(self):
         calls = []
         async def runner(config, prompt, context, caps):
@@ -130,6 +87,49 @@ class SessionUIAcceptance(unittest.TestCase):
                     expect(editor).to_have_value('stale draft')
                     self.assertEqual(api.get('files/read',params={'path':path}).json()['content'],'Newer version')
                     api.close()
+                finally:
+                    browser.close()
+
+    def test_html_sources_are_outside_the_preview(self):
+        async def runner(config, prompt, context, caps):
+            caps.on_usage(1, 1)
+            if caps.research_stage == 'answer':
+                return '[API](https://example.org/api) [Again](https://example.org/api) ![Image](https://example.org/img)'
+            caps.on_evidence(['https://example.org/api'])
+            return 'Notes'
+
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, lambda cfg, store: Runtime(cfg, store=store, runner=runner)) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    requests = []
+                    page.context.route('https://example.org/**', lambda route: (requests.append(route.request.url), route.fulfill(body='API')))
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    composer = page.get_by_label('Message your assistant')
+                    composer.fill('Deep research on parks as an HTML report')
+                    composer.press('Enter')
+                    page.get_by_role('button', name='Open research artifact').click(timeout=25000)
+                    sources = page.get_by_role('region', name='Sources')
+                    link = sources.get_by_role('link')
+                    expect(link).to_have_text('API (example.org)')
+                    expect(link).to_have_attribute('rel', 'noopener noreferrer')
+                    frame = page.frame_locator('iframe[title="HTML artifact preview"]')
+                    expect(frame.locator('a')).to_have_count(2)
+                    expect(frame.locator('[href]')).to_have_count(0)
+                    self.assertEqual(requests, [])
+                    link.focus()
+                    with page.context.expect_page() as opened:
+                        page.keyboard.press('Enter')
+                    opened.value.wait_for_load_state()
+                    self.assertEqual(requests, ['https://example.org/api'])
+                    self.assertTrue(opened.value.evaluate("!window.opener && !document.referrer"))
                 finally:
                     browser.close()
 
