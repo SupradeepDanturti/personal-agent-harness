@@ -9,6 +9,24 @@ import { list, obj, txt } from "../../lib/format";
 
 export const OpenReport = createContext<((path: string) => void) | null>(null);
 
+function ReportSources({ sources }: { sources: Item[] }) {
+  const links = sources.flatMap(source => {
+    try {
+      const url = new URL(txt(source.url));
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return [];
+      return [<li key={url.href}><a href={url.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+        {txt(source.label) || "Source"} ({url.host})
+      </a></li>];
+    } catch {
+      return [];
+    }
+  });
+  return links.length ? <section className="report-sources" aria-label="Sources">
+    <strong>Sources</strong>
+    <ul>{links}</ul>
+  </section> : null;
+}
+
 export function ArtifactPanel({ api, path, close, navigate }: { api: Api; path: string; close: () => void; navigate: Navigate }) {
   const file = useResource(api, "/files/read?path=" + encodeURIComponent(path));
   const panel = useRef<HTMLDialogElement>(null);
@@ -33,6 +51,7 @@ export function ArtifactPanel({ api, path, close, navigate }: { api: Api; path: 
     {file.loading ? <p role="status">Opening artifact…</p> : file.error ?
       <div role="alert">{file.error} <button onClick={() => void file.reload()}>Retry</button></div> :
       <ArtifactEditor api={api} path={path} initial={txt(file.data.content)} sha={txt(file.data.sha256)} close={close} navigate={navigate} />}
+    {!file.loading && !file.error && <ReportSources sources={list(file.data, "reportSources")} />}
   </dialog>;
 }
 

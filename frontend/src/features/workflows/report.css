@@ -29,3 +29,6 @@
 .artifact-tools [role=alert], .report-panel header strong { overflow-wrap: anywhere; }
 .report-panel .artifact-source, .report-panel .artifact-html { flex: 1; min-height: 0; width: 100%; border: none; background: white; }
 .report-panel .artifact-source { resize: none; padding: 20px; background: var(--ws-card); color: var(--ws-text); font: 14px/1.6 monospace; }
+.report-sources { max-height: 28%; overflow: auto; overflow-wrap: anywhere; padding: 12px 20px; border-top: 1px solid var(--ws-line); }
+.report-sources ul { margin: 6px 0; padding-left: 18px; }
+.report-sources a { color: var(--ws-accent); }
