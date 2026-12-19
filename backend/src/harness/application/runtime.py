@@ -290,11 +290,12 @@ class Runtime:
                     source for source in packet['sources'] if source['id'] in packet['text']]
             self.chat_turns.save_context(identifier, {key: value for key, value in packet.items() if key != 'text'})
             epoch = self.privacy_epoch
-            result = await self.model(message, packet['text'], chat_turn_id=identifier)
+            recalled_messages = set()
+            result = await self.model(message, packet['text'], chat_turn_id=identifier, recalled_messages=recalled_messages)
             await self.project_memory()
             if epoch != self.privacy_epoch:
                 raise ValueError('Context changed during this reply')
-            self.chat_turns.complete(identifier, result)
+            self.chat_turns.complete(identifier, result, recalled_messages)
         except asyncio.CancelledError:
             self.chat_turns.stop(identifier, 'interrupted', 'Reply interrupted. Review any proposed actions before sending again.')
         except Exception as error:
@@ -316,7 +317,7 @@ class Runtime:
             self.resolve_chat_waiter(identifier)
         return self.chat_turns.get(identifier)
 
-    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, diagnostic_run_id=None, research_stage=None, model_id=None):
+    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, recalled_messages=None, diagnostic_run_id=None, research_stage=None, model_id=None):
         from harness.integrations.models import selected_config
         model_id = self.chat_turns.get(chat_turn_id)['modelId'] if chat_turn_id else (task or {}).get('modelId') or model_id or self.default_model
         run_config = selected_config(self.config, model_id)
@@ -367,7 +368,11 @@ class Runtime:
                 args={**args,'privacyRevision':memory_revision}
             if operation == 'discovery' and memory_revision != self.store.revision():
                 raise ValueError('Memory privacy revision changed during this run')
-            return await self.operate(operation, args, task, read_only, run_receipt={**receipt, **({'sourceMessageId': title_scope['userMessageId'], 'sourceSessionId': title_scope['sessionId'], 'titleRevision': title_revision} if title_scope else {})})
+            output = await self.operate(operation, args, task, read_only, run_receipt={**receipt, **({'sourceMessageId': title_scope['userMessageId'], 'sourceSessionId': title_scope['sessionId'], 'titleRevision': title_revision} if title_scope else {})})
+            if recalled_messages is not None and operation in ('recall_search', 'recall_read'):
+                sources = output['results'] if operation == 'recall_search' else [output]
+                recalled_messages.update(source['id'] for source in sources if source['kind'] == 'message')
+            return output
         def on_usage(input_tokens, output_tokens):
             nonlocal recorded
             self.store.finish_usage(run_id, input_tokens, output_tokens); recorded = True

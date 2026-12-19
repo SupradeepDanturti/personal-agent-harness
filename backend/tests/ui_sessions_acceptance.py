@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from pathlib import Path
+import json
+import sqlite3
 import tempfile
 import asyncio
 import threading
@@ -31,6 +33,62 @@ def temporary_workspace():
 
 
 class SessionUIAcceptance(unittest.TestCase):
+    def test_recalled_message_citations(self):
+        seed = {}
+
+        async def runner(config, prompt, context, caps):
+            await caps.operate('recall_search', json.dumps(dict(query='Marigold')))
+            source = await caps.operate('recall_read', json.dumps(dict(kind='message', id=seed['source'])))
+            marker = f"\ue200cite\ue202message:{source['id']}\ue201"
+            caps.on_usage(3, 3)
+            return (f"Colors {marker} again {marker} \ue200cite\ue202message:{seed['other']}\ue201 "
+                    f"\ue200cite\ue202task:bogus\ue201\n\nExample `{marker}`")
+
+        def factory(config, store):
+            runtime = Runtime(config, store=store, runner=runner)
+            session = runtime.chats.create({'title': 'Source chat'})['id']
+            seed['database'] = store.db.execute('PRAGMA database_list').fetchone()[2]
+            seed['source'] = store.add_message('user', 'Marigold page colors', session_id=session)['id']
+            for index in range(55):
+                seed['other'] = store.add_message('user', f'Later {index}', session_id=session)['id']
+            return runtime
+
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, factory) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(origin+'/#/chat')
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace').click()
+                    composer = page.get_by_label('Message your assistant')
+                    composer.fill('Which colors?')
+                    composer.press('Enter')
+                    links = page.get_by_role('button', name='Source 1', exact=True)
+                    expect(links).to_have_count(2)
+                    expect(page.locator('.chat-markdown p').first).to_have_text(
+                        'Colors Source 1 again Source 1 [Source unavailable] [Source unavailable]')
+                    expect(page.locator('.chat-markdown code')).to_contain_text('\ue200cite')
+                    page.reload()
+                    expect(links).to_have_count(2)
+                    composer.fill('Keep this draft')
+                    links.first.press('Enter')
+                    expect(page.locator(f"article[data-message-id='{seed['source']}']")).to_be_focused()
+                    page.go_back()
+                    expect(composer).to_have_value('Keep this draft')
+                    with sqlite3.connect(seed['database']) as db:
+                        db.execute('DELETE FROM messages WHERE id=?', (seed['source'],))
+                    db.close()
+                    page.reload()
+                    expect(page.locator('.chat-markdown p').first).to_contain_text('Colors [Source unavailable]')
+                    expect(links).to_have_count(0)
+                finally:
+                    browser.close()
+
     def test_edit_preview_and_quote_an_artifact(self):
         calls = []
         async def runner(config, prompt, context, caps):

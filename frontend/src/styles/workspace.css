@@ -107,6 +107,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .chat-markdown pre { padding: .6em .75em; border-radius: 8px; background: var(--ws-bg); overflow-x: auto; overflow-wrap: normal; }
 .chat-markdown pre code { padding: 0; }
 .chat-markdown a { color: inherit; text-decoration: underline; }
+.chat-markdown .chat-citation { margin-inline: .15em; padding: .08em .45em; border: 1px solid var(--ws-line); border-radius: 1em; color: inherit; background: transparent; font-size: .85em; white-space: nowrap; cursor: pointer; }
+.chat-markdown .chat-citation:is(:hover, :focus-visible) { text-decoration: underline; }
 .chat-markdown table { border-collapse: collapse; }
 .chat-markdown :where(th, td) { border: 1px solid var(--ws-line); padding: .3em .55em; }
 .user-message .message-bubble { background: var(--ws-user); color: #fff5f0; border-bottom-right-radius: 7px; }
