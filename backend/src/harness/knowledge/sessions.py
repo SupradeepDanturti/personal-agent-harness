@@ -153,4 +153,13 @@ class ChatSessions:
         more = len(rows)>limit
         messages = [dict(id=r['id'],role=r['role'],content=r['content'],runId=r['run_id'],createdAt=r['created_at'])
                     for r in reversed(rows[:limit])]
+        replies = {message['id']: message for message in messages if message['role'] == 'assistant'}
+        if replies:
+            placeholders = ','.join('?' for _ in replies)
+            citations = self.store.db.execute(f'''SELECT c.reply_id, m.id, coalesce(s.session_id,?) AS session_id
+                FROM chat_citations c JOIN messages m ON m.id=c.source_id
+                LEFT JOIN chat_message_sessions s ON s.message_id=m.id
+                WHERE c.reply_id IN ({placeholders})''', (DEFAULT_SESSION_ID, *replies))
+            for row in citations:
+                replies[row['reply_id']].setdefault('citations', []).append(dict(id=row['id'], sessionId=row['session_id']))
         return dict(session=session,messages=messages,hasMore=more,nextBefore=messages[0]['id'] if more else None)
