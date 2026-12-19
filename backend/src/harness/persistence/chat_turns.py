@@ -13,6 +13,12 @@ def initialize_chat_turns(db):
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL,
         user_message_id TEXT NOT NULL, assistant_message_id TEXT, run_id TEXT,
         context TEXT, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_citations (
+        reply_id TEXT NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(reply_id, source_id));
+    CREATE INDEX IF NOT EXISTS idx_chat_citations_source ON chat_citations(source_id);
+    CREATE TRIGGER IF NOT EXISTS delete_chat_citations AFTER DELETE ON messages BEGIN
+        DELETE FROM chat_citations WHERE reply_id=OLD.id OR source_id=OLD.id;
+    END;
     CREATE INDEX IF NOT EXISTS idx_chat_turns_session ON chat_turns(session_id,created_at DESC);
     DROP INDEX IF EXISTS idx_chat_turns_active;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_turns_running ON chat_turns((1)) WHERE status='running';
@@ -126,7 +132,7 @@ class ChatTurns:
     def link_run(self, identifier, run_id):
         self.db.execute('UPDATE chat_turns SET run_id=? WHERE id=?', (run_id, identifier))
 
-    def complete(self, identifier, text):
+    def complete(self, identifier, text, recalled_messages=()):
         def work():
             turn = self.get(identifier)
             if turn['status'] != 'running':
@@ -136,6 +142,9 @@ class ChatTurns:
             reply_id = None
             if not reacted:
                 reply_id = self.store.add_message('assistant', text, run_id=turn['runId'], session_id=turn['sessionId'])['id']
+                cited = set(re.findall(r'message:([\w-]+)', text))
+                self.db.executemany('INSERT INTO chat_citations VALUES (?,?)',
+                                    [(reply_id, source) for source in cited.intersection(recalled_messages)])
             self.db.execute("UPDATE chat_turns SET status='succeeded',assistant_message_id=?,updated_at=? WHERE id=?",
                             (reply_id, now_ms(), identifier))
 

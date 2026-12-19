@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { Element as HastElement, Root, RootContent } from "hast";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -15,6 +16,37 @@ import { ChatActions, Commands } from "./Commands";
 import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
 const markdownPlugins = [remarkGfm];
+
+function citationPlugin(sources: Map<string, string>) {
+  const numbers = new Map<string, number>();
+  function expand(node: RootContent, linked = false): RootContent[] {
+    if (node.type === "element" && !["code", "pre"].includes(node.tagName)) {
+      node.children = node.children.flatMap(child => expand(child, linked || node.tagName === "a")) as HastElement["children"];
+    }
+    if (node.type !== "text" || !node.value.includes("\uE200")) return [node];
+    const parts: RootContent[] = [];
+    let offset = 0;
+    for (const match of node.value.matchAll(/\uE200([^\uE200\uE201\n]*)\uE201/g)) {
+      parts.push({ type: "text", value: node.value.slice(offset, match.index) });
+      offset = match.index! + match[0].length;
+      const [kind, ...refs] = match[1].split("\uE202");
+      for (const ref of new Set(kind === "cite" && refs.length ? refs : [""])) {
+        const id = /^message:([\w-]+)$/.exec(ref)?.[1];
+        if (!id || !sources.has(id) || linked) {
+          parts.push({ type: "text", value: "[Source unavailable]" });
+          continue;
+        }
+        if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
+        parts.push({ type: "element", tagName: "button", properties: { "data-source": id },
+          children: [{ type: "text", value: `Source ${numbers.get(id)}` }] });
+      }
+    }
+    parts.push({ type: "text", value: node.value.slice(offset) });
+    return parts;
+  }
+  return () => (tree: Root) => { tree.children = tree.children.flatMap(child => expand(child)); };
+}
+
 function ArtifactLink({ href, children }: { href?: string; children?: React.ReactNode }) {
   const open = useContext(OpenReport);
   if (open && href && /^[\w-][\w./%-]*\.(md|html)$/i.test(href) && !href.startsWith("memory/")) {
@@ -547,6 +579,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
               const requested = txt(response?.modelId).replace(/^litellm:(account\/)?/, "");
               const reported = txt(obj(response?.context).reportedModel);
               const quote = quotes.get(message.id);
+              const sources = new Map(list(message, "citations").map(source => [txt(source.id), txt(source.sessionId)]));
               const explicitReply = obj(turn.replyTo);
               return <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index} data-message-id={txt(message.id)} tabIndex={-1} data-highlighted={message.id === messageId || undefined}>
                 <span className="message-avatar">{message.role === "user" ? "Y" : "✳"}</span>
@@ -555,7 +588,14 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                     {turn.replyToMessageId ? <button type="button" className="chat-reply-quote" disabled={!explicitReply.id} onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(explicitReply.id))}>{explicitReply.id ? `Reply to ${txt(explicitReply.content).slice(0, 96)}` : "Reply target no longer available"}</button> : null}
                     {quote && <p className="chat-reply-quote">Reply to <q>{quote}</q></p>}
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
-                      <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
+                      <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} rehypePlugins={[citationPlugin(sources)]} components={{
+                        ...markdownComponents,
+                        button: ({ node, children }) => {
+                          const id = txt(node?.properties["data-source"]);
+                          const session = sources.get(id);
+                          return session ? <button type="button" className="chat-citation" onClick={() => onSelect(session === "legacy" ? undefined : session, false, id)}>{children}</button> : null;
+                        },
+                      }} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
                   </div>
                   {Boolean(message.research) && <ResearchReport api={api} research={obj(message.research)} />}
                   {list(turn, "attachments").length > 0 && <ul className="message-attachments" aria-label="Message attachments">{list(turn, "attachments").map((attachment) => <li key={txt(attachment.id)}>{attachment.unavailable ? "Attachment no longer available" : `${txt(attachment.name)} (${Number(attachment.size)} bytes)`}</li>)}</ul>}
