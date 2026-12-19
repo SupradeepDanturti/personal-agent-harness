@@ -4,7 +4,7 @@ from html import escape
 from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
 
-from harness.agents.workflows import research_workflow
+from harness.agents.workflows import research_workflow, workflow_task_id
 
 
 _DEEP_REQUEST = re.compile(
@@ -58,8 +58,23 @@ def report_path(workflow_id, output='answer'):
     return f'reports/{workflow_id}.{suffix}'
 
 
+def report_reference(message):
+    match = re.fullmatch(
+        r'(?:(?:can|could|would) you )?(?:please )?(?:turn|convert|render|export|save|put|make) '
+        r'(?!(?:an?|new|another) )(?:(?:this|that|the|my|our) )?(?P<topic>[\w.+-]+(?: [\w.+-]+)*? )?'
+        r'(?:research report|report|research)(?: (?:on|about) (?P<subject>[\w.+ -]+?))?'
+        r'(?: (?:from|in) this (?:chat|conversation))? (?:as|in|into|to) (?:an? )?(?:readable |standalone )?html'
+        r'(?: (?:artifact|file|page|report|format))?'
+        r'(?: with (?:both |all )?(?:examples|links|citations)(?: and (?:the )?(?:original )?(?:links|citations))?)?'
+        r'(?:[.,]? (?:keep the (?:markdown original|original markdown)|let me open it here|please))*[.!?]*',
+        ' '.join(message.lower().split()))
+    if match:
+        return (match['topic'] or match['subject'] or '').strip()
+    return None
+
+
 def html_followup(message):
-    return bool(re.fullmatch(
+    return report_reference(message) is not None or bool(re.fullmatch(
         r'(?:(?:can|could|would) you )?(?:please )?(?:(?:write|make|save|create|export|convert|render|give me|put|turn|redo) )?'
         r'(?:(?:it|this|that|the|an?|as|in|into|to|me|report|research|results|artifact|i mean|file|a standalone) )*'
         r'html(?: (?:file|artifact|report|format|page|instead|please))*[.!?]*',
@@ -103,6 +118,24 @@ def grounded_links(report, urls):
     return re.sub(r'\[([^\]\n]+)\]\((https?://[^\s)]+)\)', check, report)
 
 
+def verified_citations(report, observed):
+    citations = {}
+    parser = MarkdownIt('commonmark', {'html': False}).enable('table')
+    for block in parser.parse(report):
+        href = None
+        for token in block.children or []:
+            if token.type == 'link_open':
+                href = token.attrGet('href')
+                label = []
+            elif href and token.type == 'link_close':
+                if href.split('#')[0] in observed or href in observed:
+                    citations.setdefault(href, dict(url=href, label=''.join(label).strip()))
+                href = None
+            elif href:
+                label.append(token.content)
+    return list(citations.values())
+
+
 class ChatResearch:
     def __init__(self, store):
         self.store = store
@@ -113,6 +146,27 @@ class ChatResearch:
     def origin(self, workflow_id):
         return self.db.execute('''SELECT r.turn_id, t.session_id, t.user_message_id FROM chat_research r
             JOIN chat_turns t ON t.id=r.turn_id WHERE r.workflow_id=?''', (workflow_id,)).fetchone()
+
+    def report_sources(self, path):
+        match = re.fullmatch(r'reports/(workflow-[\w-]+)\.(md|html)', path)
+        if not match or not self.origin(match[1]):
+            return None
+        identifier = match[1]
+        workflow = self.store.get_workflow(identifier)
+        if not workflow or path != report_path(identifier, workflow['output']):
+            return None
+        source = next((node for node in workflow['nodes'] if node['id'] == 'report-source'), None)
+        if source:
+            if source['prompt'].endswith('.md'):
+                return self.report_sources(source['prompt'])
+            return []
+        answer = next(node for node in workflow['nodes'] if node['id'] == 'answer')
+        report = self.store.get_task(workflow_task_id(identifier, 'answer'))['result']
+        dependencies = []
+        for dep in answer['dependsOn']:
+            task = self.store.get_task(workflow_task_id(identifier, dep))
+            dependencies.append(dict(taskId=task['id'], result=(task['result'] or '')[:10000]))
+        return verified_citations(report or '', self.sources(dependencies))
 
     def context(self, origin):
         messages = self.store.list_messages(4, session_id=origin['session_id'], for_agent=True,
@@ -147,25 +201,65 @@ class ChatResearch:
     def conversion(self, turn, message):
         if turn['attachmentIds'] or not html_followup(message):
             return None
+        topic = report_reference(message)
+        reply = turn['replyToMessageId']
+        if topic is not None or reply:
+            rows = self.db.execute("""
+                SELECT r.workflow_id, t.assistant_message_id, w.status, m.content, substr(w.result,1,200) AS heading
+                FROM chat_research r JOIN chat_turns t ON t.id=r.turn_id
+                JOIN messages m ON m.id=t.user_message_id JOIN tasks w ON w.id=r.workflow_id
+                JOIN workflows f ON f.id=r.workflow_id
+                WHERE t.session_id=? AND m.rowid < (SELECT rowid FROM messages WHERE id=?)
+                AND (? IS NULL OR t.assistant_message_id=? OR t.user_message_id=?)
+                AND json_extract(f.definition,'$.output')='answer' ORDER BY m.rowid DESC
+            """, (turn['sessionId'], turn['userMessageId'], reply, reply, reply))
+            terms = set(re.findall(r'\w+', topic or ''))
+            matches = []
+            for row in rows:
+                title = (row['heading'] or '').partition('\n')[0].strip('# ') or row['content']
+                if terms <= set(re.findall(r'\w+', (title + ' ' + row['content']).lower())):
+                    matches.append((row, title))
+                    if len(matches) == 6:
+                        break
+            if len(matches) > 1 and not topic and re.search(r'\b(?:this|that)\b', message, re.I):
+                previous = self.store.list_messages(1, session_id=turn['sessionId'], for_agent=True,
+                                                    before_message=turn['userMessageId'])
+                if previous and previous[0]['id'] == matches[0][0]['assistant_message_id']:
+                    matches = matches[:1]
+            if len(matches) > 1:
+                choices = '\n'.join(f"- {title[:100]} ({row['status']})" for row, title in matches)
+                return 'Which report should I convert? Reply to its message with "Convert this report to HTML."\n' + choices
+            if matches:
+                row, title = matches[0]
+                if row['status'] != 'completed':
+                    return f"The report is {row['status']}. Once complete, reply to it with 'Convert this report to HTML.'"
+                return self.html_graph(message, report_path(row['workflow_id']))
+            if topic is not None:
+                return 'I could not find that Markdown report here. Reply to the report with "Convert this report to HTML."'
+            return None
         recent = self.store.list_messages(8, session_id=turn['sessionId'], for_agent=True,
                                           before_message=turn['userMessageId'])
-        if turn['replyToMessageId']:
-            recent = [{'role': 'assistant', 'id': turn['replyToMessageId'], 'content': ''}]
         self.attach(recent)
         for item in reversed(recent):
             if item['role'] != 'assistant':
                 continue
             source = item.get('research', {}).get('reportPath')
             if source and source.endswith('.md'):
-                return with_html(dict(prompt=message, output='report-source', nodes=[
-                    dict(id='report-source', role='Read saved report', prompt=source, dependsOn=[])]))
+                return self.html_graph(message, source)
             if source and source.endswith('.html'):
                 continue
             if not item['content'].lstrip().lower().startswith(('```html', '``` html', '<!doctype html', '<html')):
                 break
         return None
 
+    def html_graph(self, message, source):
+        return with_html(dict(prompt=message, output='report-source', nodes=[
+            dict(id='report-source', role='Read saved report', prompt=source, dependsOn=[])]))
+
     def dispatch(self, turn, message, create_workflow, chat_turns, conversion=None):
+        if isinstance(conversion, str):
+            chat_turns.complete(turn['id'], conversion)
+            return
         graph = conversion or report_workflow(message)
         if not conversion and re.search(r'\b(?:as|in|into|output|an?) (?:an? )?html\b|\bhtml (?:artifact|report|file)\b', message, re.I):
             with_html(graph)

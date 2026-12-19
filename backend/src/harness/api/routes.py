@@ -128,6 +128,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route in ('/files/read', '/files/download'):
                 path_ = query.get('path', ''); runtime.check_memory_file(path_); file = await runtime.workspace.read(path_)
                 if route.endswith('download'): return Response(file['content'], media_type='application/octet-stream', headers={'Content-Disposition': 'attachment; filename="artifact.txt"'})
+                sources = runtime.research.report_sources(path_)
+                if sources is not None:
+                    file = {**file, 'reportSources': sources}
                 return JSONResponse(file)
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':

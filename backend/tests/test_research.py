@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -25,7 +26,8 @@ class ResearchTests(OfflineAsyncCase):
     async def test_explicit_intent(self):
         for phrase in ('write it in html', 'artifact I mean in html format', 'Convert that report into HTML please'):
             self.assertTrue(html_followup(phrase), phrase)
-        for phrase in ('Explain HTML', 'No HTML please', 'Write it in HTML about a different subject', 'Do not export HTML'):
+        for phrase in ('Build a new HTML project', 'Make a new report in HTML', 'Convert this report to HTML and rewrite the examples',
+                       'Turn the pathlib report into an HTML dashboard', 'Explain HTML', 'No HTML please', 'Write it in HTML about a different subject', 'Do not export HTML'):
             self.assertFalse(html_followup(phrase), phrase)
         for phrase in ('What kind and how? "A game on Steam"\nresearch on this. deep research with examples',
                        'Can you do in-depth research on battery recycling?', 'Please research this thoroughly'):
@@ -138,6 +140,49 @@ class ResearchTests(OfflineAsyncCase):
         await self.request('/chat', {'message': 'write it in html'})
         self.assertIsNone(calls[-1])
 
+    async def test_named_html_conversion_and_reply(self):
+        markdown = '# Pathlib\n\n[Example one](https://example.org/a)\n\n[Example two](https://example.org/b)'
+        async def runner(config, prompt, context, caps):
+            if caps.research_stage:
+                if caps.research_stage == 'answer':
+                    return markdown if 'pathlib' in prompt else '# Parks'
+                caps.on_evidence(['https://example.org/a', 'https://example.org/b'])
+            return 'Notes'
+        self.runtime.runner = runner
+        session = self.runtime.chats.create({})['id']
+        async def chat(message, **kwargs):
+            return (await self.request('/chat', dict(sessionId=session, message=message, **kwargs)))[1]['message']
+        async def last():
+            return (await self.request(f'/chat-sessions/{session}/messages'))[1]['messages'][-1]
+        named = ('Please turn the pathlib research report from this chat into a readable HTML artifact '
+                 'with both examples and the original links. Keep the Markdown original. Let me open it here.')
+        direct = 'Convert this report to HTML.'
+        await chat('Deep research on Python pathlib')
+        self.assertIn('queued', await chat(named))
+        await self.finish_stages()
+        original = (await self.request(f'/chat-sessions/{session}/messages'))[1]['messages'][1]
+        source = original['research']['reportPath']
+        await chat('Deep research on parks')
+        await self.finish_stages()
+        self.assertIn('converting', await chat(direct))
+        await self.finish_stages()
+        markdown += '\n\nEdited after publication'
+        await self.runtime.workspace.write(source, markdown)
+        for _ in range(5):
+            await chat('Discuss something else')
+        self.assertIn('Which report', await chat(direct))
+        self.assertIn('could not find', (await self.request('/chat', {'message': named}))[1]['message'])
+        for message, options in [(named, {}), (direct, dict(replyToMessageId=original['id']))]:
+            self.assertIn('converting', await chat(message, **options))
+            await self.finish_stages()
+            path = (await last())['research']['reportPath']
+            self.assertTrue(path.endswith('.html'))
+            html = (await self.runtime.workspace.read(path))['content']
+            self.assertIn('Edited after publication', html)
+            self.assertIn('href="https://example.org/a">Example one', html)
+            self.assertIn('href="https://example.org/b">Example two', html)
+            self.assertEqual((await self.runtime.workspace.read(source))['content'], markdown)
+
     async def test_research_can_request_html_from_the_start(self):
         await self.request('/chat', {'message': 'Deep research on public parks as an HTML report'})
         await self.finish_stages()
@@ -145,6 +190,28 @@ class ResearchTests(OfflineAsyncCase):
         self.assertEqual(job['status'], 'completed')
         self.assertTrue(job['reportPath'].endswith('.html'))
         self.assertIn('</html>', (await self.runtime.workspace.read(job['reportPath']))['content'])
+
+    async def test_sources_follow_the_original_research(self):
+        async def runner(config, prompt, context, caps):
+            caps.on_usage(1, 1)
+            if caps.research_stage == 'answer':
+                return '[API](https://example.org/api) [Again](https://example.org/api) [Mail](mailto:a@example.org) [Other][x]\n\n[x]: https://example.org/other'
+            caps.on_evidence(['https://example.org/api', 'https://example.org/unused'])
+            return 'Notes'
+        self.runtime.runner = runner
+        async def read_report(path):
+            response = await self.runtime.dispatch('GET', '/api/files/read', query={'path': path})
+            return json.loads(response.body)
+
+        for prompt in ('Deep research on parks', 'Convert this report to HTML', 'Deep research on parks as an HTML report'):
+            await self.request('/chat', {'message': prompt})
+            await self.finish_stages()
+            messages = (await self.request('/chat-sessions/legacy/messages'))[1]['messages']
+            path = messages[-1]['research']['reportPath']
+            file = await read_report(path)
+            self.assertEqual(file['reportSources'], [dict(label='API', url='https://example.org/api')])
+        await self.runtime.workspace.write('reports/workflow-other.html', file['content'])
+        self.assertNotIn('reportSources', await read_report('reports/workflow-other.html'))
 
     async def test_retry_and_cancel(self):
         write = self.runtime.workspace.write
