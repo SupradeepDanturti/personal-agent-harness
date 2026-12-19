@@ -4,7 +4,7 @@ from html import escape
 from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
 
-from harness.agents.workflows import research_workflow
+from harness.agents.workflows import research_workflow, workflow_task_id
 
 
 _DEEP_REQUEST = re.compile(
@@ -118,6 +118,24 @@ def grounded_links(report, urls):
     return re.sub(r'\[([^\]\n]+)\]\((https?://[^\s)]+)\)', check, report)
 
 
+def verified_citations(report, observed):
+    citations = {}
+    parser = MarkdownIt('commonmark', {'html': False}).enable('table')
+    for block in parser.parse(report):
+        href = None
+        for token in block.children or []:
+            if token.type == 'link_open':
+                href = token.attrGet('href')
+                label = []
+            elif href and token.type == 'link_close':
+                if href.split('#')[0] in observed or href in observed:
+                    citations.setdefault(href, dict(url=href, label=''.join(label).strip()))
+                href = None
+            elif href:
+                label.append(token.content)
+    return list(citations.values())
+
+
 class ChatResearch:
     def __init__(self, store):
         self.store = store
@@ -128,6 +146,27 @@ class ChatResearch:
     def origin(self, workflow_id):
         return self.db.execute('''SELECT r.turn_id, t.session_id, t.user_message_id FROM chat_research r
             JOIN chat_turns t ON t.id=r.turn_id WHERE r.workflow_id=?''', (workflow_id,)).fetchone()
+
+    def report_sources(self, path):
+        match = re.fullmatch(r'reports/(workflow-[\w-]+)\.(md|html)', path)
+        if not match or not self.origin(match[1]):
+            return None
+        identifier = match[1]
+        workflow = self.store.get_workflow(identifier)
+        if not workflow or path != report_path(identifier, workflow['output']):
+            return None
+        source = next((node for node in workflow['nodes'] if node['id'] == 'report-source'), None)
+        if source:
+            if source['prompt'].endswith('.md'):
+                return self.report_sources(source['prompt'])
+            return []
+        answer = next(node for node in workflow['nodes'] if node['id'] == 'answer')
+        report = self.store.get_task(workflow_task_id(identifier, 'answer'))['result']
+        dependencies = []
+        for dep in answer['dependsOn']:
+            task = self.store.get_task(workflow_task_id(identifier, dep))
+            dependencies.append(dict(taskId=task['id'], result=(task['result'] or '')[:10000]))
+        return verified_citations(report or '', self.sources(dependencies))
 
     def context(self, origin):
         messages = self.store.list_messages(4, session_id=origin['session_id'], for_agent=True,

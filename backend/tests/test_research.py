@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -189,6 +190,28 @@ class ResearchTests(OfflineAsyncCase):
         self.assertEqual(job['status'], 'completed')
         self.assertTrue(job['reportPath'].endswith('.html'))
         self.assertIn('</html>', (await self.runtime.workspace.read(job['reportPath']))['content'])
+
+    async def test_sources_follow_the_original_research(self):
+        async def runner(config, prompt, context, caps):
+            caps.on_usage(1, 1)
+            if caps.research_stage == 'answer':
+                return '[API](https://example.org/api) [Again](https://example.org/api) [Mail](mailto:a@example.org) [Other][x]\n\n[x]: https://example.org/other'
+            caps.on_evidence(['https://example.org/api', 'https://example.org/unused'])
+            return 'Notes'
+        self.runtime.runner = runner
+        async def read_report(path):
+            response = await self.runtime.dispatch('GET', '/api/files/read', query={'path': path})
+            return json.loads(response.body)
+
+        for prompt in ('Deep research on parks', 'Convert this report to HTML', 'Deep research on parks as an HTML report'):
+            await self.request('/chat', {'message': prompt})
+            await self.finish_stages()
+            messages = (await self.request('/chat-sessions/legacy/messages'))[1]['messages']
+            path = messages[-1]['research']['reportPath']
+            file = await read_report(path)
+            self.assertEqual(file['reportSources'], [dict(label='API', url='https://example.org/api')])
+        await self.runtime.workspace.write('reports/workflow-other.html', file['content'])
+        self.assertNotIn('reportSources', await read_report('reports/workflow-other.html'))
 
     async def test_retry_and_cancel(self):
         write = self.runtime.workspace.write
