@@ -126,6 +126,8 @@ class SessionRuntimeTests(OfflineAsyncCase):
         status, turn = await self.request('/chat-turns/failed-turn', method='GET')
         self.assertEqual(status, 200)
         self.assertEqual(turn['status'], 'failed')
+        _, history = await self.request('/chat-sessions/legacy/messages', method='GET')
+        self.assertEqual(history['messages'][0]['approvals'][0]['id'], self.runtime.store.list_approvals()[0]['id'])
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(self.runtime.store.list_approvals()), 1)
         self.assertEqual(len(self.runtime.store.list_messages()), 1)

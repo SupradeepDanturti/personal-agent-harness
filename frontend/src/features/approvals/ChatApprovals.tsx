@@ -9,7 +9,30 @@ function actionable(item: Item) {
   return item.status === "uncertain" || (item.status === "pending" && Number(item.expiresAt) > Date.now());
 }
 
-export function ChatApprovals({ api }: { api: Api }) {
+const outcomes: Record<string, string> = {
+  pending: "Pending approval", approved: "Approved, awaiting execution", executing: "Executing",
+  completed: "Completed", rejected: "Rejected", expired: "Expired", uncertain: "Outcome uncertain", failed: "Failed",
+};
+
+export function ApprovalReceipt({ api, item }: { api: Api; item: Item }) {
+  const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    setDetails("Loading…");
+    api("/approvals/" + encodeURIComponent(txt(item.id)))
+      .then(record => { if (!stale) setDetails(pretty(record)); })
+      .catch(() => { if (!stale) setDetails("Could not load details. Close and reopen to retry."); });
+    return () => { stale = true; };
+  }, [api, item.id, item.status, item.summary, open]);
+  return <details className="approval-receipt" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><strong>{outcomes[txt(item.status)] ?? "Status unavailable"}</strong> · {txt(item.summary) || txt(item.kind)} · Details</summary>
+    {open && <pre tabIndex={0}>{details}</pre>}
+  </details>;
+}
+
+export function ChatApprovals({ api, onChange }: { api: Api; onChange: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [selected, select] = useState("");
   const [dismissed, dismiss] = useState<string[]>([]);
@@ -93,6 +116,7 @@ export function ChatApprovals({ api }: { api: Api }) {
       const result = await api("/approvals/" + encodeURIComponent(txt(item.id)) + "/decision",
         { decision, expectedDigest: item.digest });
       if (result.id !== item.id) throw new Error("Could not verify the decision. Check the approval history.");
+      onChange();
       setReceipt(result.status === "uncertain" ? null : result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Decision unconfirmed. Check approval history before retrying.");
@@ -134,6 +158,7 @@ export function ChatApprovals({ api }: { api: Api }) {
       {Boolean(visible.result) && <details><summary>Execution result</summary><pre>{pretty(visible.result)}</pre></details>}
       {uncertain && <ReconcileAction item={visible} api={api} reload={async () => {
         setReceipt(await api("/approvals/" + encodeURIComponent(txt(visible.id))));
+        onChange();
         await refresh();
       }} />}
     </div>
