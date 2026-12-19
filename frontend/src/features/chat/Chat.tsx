@@ -590,7 +590,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                       const excerpt = txt(source.content ?? source.text).trim().replace(/\s+/g, " ");
                       return <button type="button" key={txt(source.id)} className="chat-reply-quote"
                         onClick={() => onSelect(selected === "legacy" ? undefined : selected, false, txt(source.id))}>
-                        Reply to <q>{excerpt.length > 96 ? excerpt.slice(0, 95) + "…" : excerpt}</q>
+                        Reply to <q>{excerpt.length > 96 ? excerpt.slice(0, 95) + "â€¦" : excerpt}</q>
                       </button>;
                     })}
                     {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
