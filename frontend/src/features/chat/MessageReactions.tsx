@@ -1,3 +1,4 @@
+import { Icon } from "../../components/Icon";
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import type { Api, Item } from "../../api/client";
 import { list, txt } from "../../lib/format";
@@ -111,7 +112,7 @@ export function MessageReactions({ api, sessionId, message, onChange, readOnly =
         title={owner ? `You reacted with ${owner.label}` : "Add reaction"}
         aria-controls={open ? id : undefined} aria-expanded={open} aria-disabled={pending || readOnly} disabled={readOnly}
         onClick={() => { if (!pending && !readOnly) setOpen((value) => !value); }}>
-        <span aria-hidden="true">{owner?.emoji ?? "☺"}</span>
+        {owner ? <span aria-hidden="true">{owner.emoji}</span> : <Icon name="smile" size={15}/>}React
       </button>
       {open && !readOnly && <div id={id} ref={picker} style={{ position: "fixed", ...position, right: "auto", bottom: "auto" }} className={`message-reaction-picker${expanded ? " expanded" : ""}`} role="group" aria-label="Choose a reaction">
         {!expanded && quickChoices.map((choice) => <button type="button" key={choice.name} data-reaction-choice aria-label={choice.label}

@@ -1,3 +1,4 @@
+import { Icon } from "../../components/Icon";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Element as HastElement, Root, RootContent } from "hast";
 import Markdown from "react-markdown";
@@ -616,14 +617,14 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                       <> <button type="button" onClick={shell.settings}>View workspace usage</button></>
                     )}
                   </p> : null}
-                  <div className="chat-message-actions">
                     {requested && txt(response?.modelId).startsWith("litellm:") && !message.research && <details className="message-model">
                       <summary>{reported || "Requested " + requested}</summary>
                       <div>Requested {requested}</div>
                       <div>{reported ? "Gateway reported " + reported : "Response model unavailable"}</div>
                     </details>}
-                    {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}>Reply</button>}
-                    <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
+                  <div className="chat-message-actions" role="group" aria-label="Message actions">
+                    {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}><Icon name="reply" size={15}/>Reply</button>}
+                    <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}><Icon name="copy" size={15}/>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
                     {message.id ? <MessageReactions api={api} sessionId={selected} message={message} readOnly={readOnly} onChange={(reactions) => {
                       setMessagePage((previous) => ({ ...previous, messages: previous.messages.map((item) =>
                         item.id === message.id ? { ...item, reactions } : item) }));
