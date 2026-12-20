@@ -9,6 +9,17 @@ import accounts
 
 
 class AccountServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_provider_errors_are_sanitized(self):
+        with patch.object(accounts.login, 'model_ids', return_value=('example',)), patch('litellm.aresponses') as call:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=accounts.app), base_url='http://test') as api:
+                for status, expected in [(401, 401), (404, 404), (400, 422), (429, 429), (504, 503), (None, 502)]:
+                    error = RuntimeError('private provider body')
+                    error.status_code = status
+                    call.side_effect = error
+                    response = await api.post('/v1/responses', json=dict(model='chatgpt-example', input='Research'))
+                    self.assertEqual(response.status_code, expected)
+                    self.assertNotIn('private', response.text)
+
     async def test_chatgpt_search_forwards_only_supported_parameters(self):
         with patch.object(accounts.login, 'model_ids', return_value=('example', 'second')), patch('litellm.aresponses', new_callable=AsyncMock) as call:
             call.return_value.model_dump = lambda **kwargs: dict(model='example',output=[],status='completed')
@@ -27,7 +38,7 @@ class AccountServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await api.post('/v1/responses',json=request)).status_code,200)
                 self.assertEqual(call.call_args.kwargs['model'],'chatgpt/second')
                 request['model'] = 'chatgpt-disconnected'
-                self.assertEqual((await api.post('/v1/responses',json=request)).status_code,400)
+                self.assertEqual((await api.post('/v1/responses',json=request)).status_code,404)
                 self.assertEqual(call.await_count,2)
 
     async def test_opencode_key_lifecycle_and_model_routing(self):
@@ -67,4 +78,4 @@ class AccountServiceTests(unittest.IsolatedAsyncioTestCase):
                 result = await api.post('/accounts/opencode', json=dict(action='disconnect'))
                 self.assertFalse(result.json()['opencode']['connected'])
                 self.assertFalse(accounts.account_file.exists())
-                self.assertEqual((await api.post('/v1/chat/completions',json=dict(model=catalog[0]['id']))).status_code,400)
+                self.assertEqual((await api.post('/v1/chat/completions',json=dict(model=catalog[0]['id']))).status_code,401)

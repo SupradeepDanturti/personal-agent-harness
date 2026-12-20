@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness.agents.capabilities import AgentCapabilities
-from harness.agents.runner import run_assistant
+from harness.agents.runner import ModelRequestError, run_assistant
 from harness.agents.research import html_followup, requests_research
 from tests import test_runtime
 from tests.offline_loop import OfflineAsyncCase
@@ -22,6 +22,62 @@ class ResearchTests(OfflineAsyncCase):
             if self.runtime.active:
                 await asyncio.gather(*list(self.runtime.active.values()))
             await asyncio.sleep(0)
+
+    async def test_verifier_retry_reserves_separate_usage(self):
+        attempts = []
+        async def runner(config, prompt, context, caps):
+            if caps.research_stage == 'verify':
+                attempts.append((config.model, prompt, context, caps.read_only))
+                if len(attempts) == 1:
+                    raise ModelRequestError(503)
+            caps.on_usage(1, 2)
+            return 'Notes'
+        self.runtime.runner = runner
+        await self.request('/chat', {'message': 'Deep research on public parks'})
+        await self.finish_stages()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertTrue(attempts[0][-1])
+        rows = self.runtime.store.db.execute('SELECT status,input_tokens,reserved_tokens FROM usage').fetchall()
+        self.assertEqual([r[0] for r in rows].count('completed'), 4)
+        self.assertEqual([r[0] for r in rows].count('failed'), 1)
+        self.assertTrue(all(r[1] == r[2] for r in rows if r[0] == 'failed'))
+
+    async def test_verifier_stops_after_second_temporary_failure(self):
+        stages = []
+        async def runner(config, prompt, context, caps):
+            stages.append(caps.research_stage)
+            if caps.research_stage == 'verify':
+                raise ModelRequestError(503)
+            caps.on_usage(1, 2)
+            return 'Notes'
+        self.runtime.runner = runner
+        await self.request('/chat', {'message': 'Deep research on public parks'})
+        await self.finish_stages()
+        self.assertEqual(stages.count('verify'), 2)
+        self.assertNotIn('answer', stages)
+        self.assertFalse(any(e['type'] == 'artifact.written' for e in self.runtime.store.list_events()))
+
+    async def test_account_failure_attribution(self):
+        import httpx
+        from dataclasses import replace
+        config = replace(self.config, model='litellm:account/chatgpt-example', litellm_api_key='local',
+                         litellm_base_url='http://localhost/v1')
+        caps = AgentCapabilities(read_only=True, research_stage='verify')
+        for status, cause in [(401, 'access'), (404, 'model unavailable'), (422, 'input'),
+                              (429, 'quota'), (502, 'failed'), (503, 'temporarily')]:
+            models = []
+            def respond(request):
+                models.append(json.loads(request.content)['model'])
+                return httpx.Response(status, json={'error': 'private user content'})
+            with patch('harness.integrations.models.SOCKET'), patch(
+                    'harness.integrations.models.account_transport', return_value=httpx.MockTransport(respond)):
+                with self.assertLogs('openai.agents', level='ERROR') as logs, self.assertRaisesRegex(ModelRequestError, cause) as caught:
+                    await run_assistant(config, 'Research', '', caps)
+            self.assertEqual(models, ['chatgpt-example'])
+            self.assertNotIn('private', str(caught.exception))
+            self.assertNotIn('private', str(logs.output))
+            self.assertEqual(caught.exception.transient, status == 503)
 
     async def test_explicit_intent(self):
         for phrase in ('write it in html', 'artifact I mean in html format', 'Convert that report into HTML please'):

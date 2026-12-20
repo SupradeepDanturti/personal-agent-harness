@@ -53,6 +53,22 @@ def failure(message, code=400):
     return JSONResponse({'error': message}, status_code=code)
 
 
+def provider_failure(exc):
+    status = getattr(exc, 'status_code', None) or getattr(getattr(exc, 'response', None), 'status_code', None)
+    body = getattr(exc, 'body', None)
+    error = body.get('error', body) if isinstance(body, dict) else {}
+    code = error.get('code') if isinstance(error, dict) else None
+    if status == 402 or code in ('insufficient_quota', 'billing_hard_limit_reached'):
+        return failure('Provider quota exhausted.', 402)
+    if status in (401, 403, 404, 429):
+        return failure('Provider rejected the request.', status)
+    if status in (400, 422):
+        return failure('Unsupported model input.', 422)
+    if status in (408, 502, 503, 504) or isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return failure('Provider temporarily unavailable.', 503)
+    return failure('The selected provider could not complete this turn.', 502)
+
+
 async def save_opencode(key):
     if not isinstance(key, str) or not re.fullmatch(r'[!-~]{8,2048}', key):
         raise ValueError()
@@ -151,11 +167,11 @@ async def completion(request: Request):
                 saved = account()
                 model = saved.get('models', {}).get(alias)
                 if not model:
-                    return failure('Connect OpenCode first.')
+                    return failure('Connect OpenCode first.', 401)
                 options.update(api_key=saved['key'], api_base=GO_BASE if alias.startswith('go-') else OPENCODE_BASE, model='openai/'+model)
             else:
                 if alias not in await login.model_ids():
-                    return failure('This ChatGPT model is unavailable. Refresh your account models.')
+                    return failure('This ChatGPT model is unavailable. Refresh your account models.', 404)
                 options.update(model='chatgpt/'+alias)
             import litellm
             litellm.suppress_debug_info = True
@@ -174,5 +190,5 @@ async def completion(request: Request):
             else:
                 result = await litellm.acompletion(**options, stream=False, timeout=110, num_retries=0, drop_params=True)
             return result.model_dump(mode='json', exclude_none=True)
-        except Exception:
-            return failure('The selected provider could not complete this turn.', 502)
+        except Exception as exc:
+            return provider_failure(exc)
