@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from harness.agents.runner import ModelRequestError
 from harness.application.runtime import Runtime
 from harness.core.config import Config
 from harness.scheduling.nightly_dreams import local_instant, surrounding_occurrence
@@ -129,6 +130,76 @@ class NightlyDreamTests(OfflineAsyncCase):
         self.assertEqual(self.receipts()[0]['dreamDocumentId'], document_id)
         file = await self.runtime.workspace.read(document['path'])
         self.assertIn('Synthetic reflection on the retained sources.', file['content'])
+
+    async def test_transient_outage_retries_same_request_and_saves_once(self):
+        self.configure()
+        self.seed()
+        requests = []
+
+        async def recover(config, prompt, context, caps):
+            requests.append((config.model, prompt, context, caps.read_only, caps.operate))
+            if len(requests) == 1:
+                raise ModelRequestError(503)
+            return await self.synthetic_runner(config, prompt, context, caps)
+
+        self.runtime.runner = recover
+        with patch.object(self.runtime.documents, 'save', wraps=self.runtime.documents.save) as save:
+            await self.tick(self.due)
+            await self.tick(self.due)
+            save.assert_called_once()
+        first, second = requests
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.receipts()), 1)
+
+    async def check_model_failure(self, status, attempts):
+        self.configure()
+        self.seed()
+        error = ModelRequestError(status)
+        with patch.object(self.runtime, 'runner', side_effect=error) as runner:
+            await self.tick(self.due)
+            await self.tick(self.due)
+            self.assertEqual(runner.await_count, attempts)
+        task = self.runtime.store.get_task('nightly-dream-2026-03-08')
+        self.assertEqual(task['status'], 'failed')
+        self.assertIn(str(error), task['error'])
+        self.assertFalse(self.receipts())
+
+    async def test_access_denied_is_final(self):
+        await self.check_model_failure(403, 1)
+
+    async def test_persistent_outage_stops_after_one_retry(self):
+        await self.check_model_failure(504, 2)
+
+    async def test_correction_during_outage_prevents_resending_sources(self):
+        self.configure()
+        source = self.seed()
+        memory = self.runtime.store.save_memory(dict(text='Release checklist', provenance='explicit',
+            source='user', sourceIds=[source['id']]))
+
+        async def correct_then_fail(*args):
+            self.runtime.store.update_memory(memory['id'], dict(text='Release procedure', provenance='explicit',
+                source='user', expectedRevision=self.runtime.store.revision()))
+            raise ModelRequestError(503)
+
+        with patch.object(self.runtime, 'runner', side_effect=correct_then_fail) as runner:
+            await self.tick(self.due)
+            runner.assert_awaited_once()
+        self.assertFalse(self.receipts())
+
+    async def test_retry_respects_remaining_budget(self):
+        self.configure()
+        self.seed()
+        self.config.daily_token_limit = self.config.run_token_reservation
+
+        async def unavailable(config, prompt, context, caps):
+            caps.on_usage(7, 3)
+            raise ModelRequestError(503)
+
+        with patch.object(self.runtime, 'runner', side_effect=unavailable) as runner:
+            await self.tick(self.due)
+            runner.assert_awaited_once()
+        self.assertIn('budget', self.runtime.store.get_task('nightly-dream-2026-03-08')['error'].lower())
+        self.assertFalse(self.receipts())
 
     async def test_budget_failure_is_visible_and_explicit_retry_is_bounded(self):
         self.configure()

@@ -3,6 +3,7 @@ import re
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from harness.agents.runner import ModelRequestError
 from harness.core.utils import dump, now_ms
 
 
@@ -209,7 +210,19 @@ class NightlyDreams:
                       "An approval request or approval is not execution. Write concise sections and cite provided "
                       "reference IDs inline for claims. Return only a JSON object of string values for keys "
                       "facts, inferences, lessons, followUp. These are reflection notes for review, never permissions.")
-            reply = await runtime.model(prompt, dump(sources), task=task, read_only=True, no_tools=True)
+            context = dump(sources)
+            for attempt in range(2):
+                try:
+                    reply = await runtime.model(prompt, context, task=task, read_only=True, no_tools=True)
+                    break
+                except ModelRequestError as error:
+                    if attempt or not error.transient:
+                        raise
+                    current = self.store.get_task(task['id'])
+                    if (runtime.stopping or runtime.privacy_epoch != epoch or self.store.revision() != revision
+                            or not self.settings()['nightlyDreamEnabled']
+                            or not current or current['status'] != 'running'):
+                        raise ValueError('Nightly dream sources or settings changed during reflection') from None
             try:
                 sections = json.loads(re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$', '', reply.strip(), flags=re.I))
             except (AttributeError, TypeError, ValueError):
