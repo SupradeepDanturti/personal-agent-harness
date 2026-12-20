@@ -20,3 +20,7 @@
   .approval-buttons button { flex: 1 0 auto; }
   .approval-heading { gap: 4px; }
 }
+
+.approval-receipt { margin-top: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.approval-receipt summary { cursor: pointer; }
+.approval-receipt pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
