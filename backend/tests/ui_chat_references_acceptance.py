@@ -61,6 +61,33 @@ class ChatReferencesUIAcceptance(unittest.TestCase):
                     selector = page.get_by_label('Choose chat')
                     log = page.get_by_role('log', name='Conversation')
                     expect(log.locator('article')).to_have_count(50)
+                    user = log.locator('article.user-message').last
+                    assistant = log.locator('article').last
+                    user_reply = user.get_by_role('button', name='Reply to your message')
+                    assistant_reply = assistant.get_by_role('button', name='Reply to assistant message')
+                    preview = page.locator('.composer-reply')
+                    highlight = "p => window.getSelection().setBaseAndExtent(p.firstChild, 7, p.firstChild, 11)"
+                    user.locator('.message-bubble > p').evaluate(highlight)
+                    user_reply.press('Enter')
+                    expect(preview).to_contain_text('Replying to user: body')
+                    button('Dismiss quote').click()
+                    user_reply.click()
+                    expect(preview).to_contain_text('Scoped body marker 108')
+                    user.locator('.message-bubble > p').evaluate(highlight)
+                    assistant_reply.click()
+                    expect(preview).to_contain_text('Scoped body marker 109')
+                    log.evaluate("""log => {
+                        const bodies = log.querySelectorAll('.message-bubble p');
+                        window.getSelection().setBaseAndExtent(bodies[bodies.length-2].firstChild, 7, bodies[bodies.length-1].firstChild, 11);
+                    }""")
+                    user_reply.click()
+                    expect(preview).to_contain_text('Scoped body marker 108')
+                    assistant.locator('.chat-markdown p').evaluate(highlight)
+                    assistant_reply.click()
+                    expect(preview).to_contain_text('Replying to assistant: body')
+                    page.reload()
+                    expect(preview).to_contain_text('Replying to assistant: body')
+                    button('Dismiss quote').click()
                     page.get_by_label('Search chats', exact=True).fill('main CHAT')
                     expect(page.get_by_role('button', name='Main chat', exact=True)).to_be_visible()
                     page.get_by_label('Search chats', exact=True).fill('')

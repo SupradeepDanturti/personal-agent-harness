@@ -1,10 +1,31 @@
 import json
 import re
 
+from markdown_it import MarkdownIt
+
 from harness.core.utils import now_ms
 
 
 ACTIVE_TURN_STATES = ('queued', 'running')
+
+
+def matches_excerpt(target, excerpt):
+    content = target['content']
+    normalized = ' '.join(excerpt.split())
+    if normalized in ' '.join(content.split()):
+        return True
+    if target['role'] != 'assistant':
+        return False
+    blocks = []
+    for block in MarkdownIt('commonmark').enable(['table', 'strikethrough']).parse(content):
+        if block.type == 'inline':
+            blocks.append(''.join(
+                ' ' if token.type in ('softbreak', 'hardbreak') else token.content
+                for token in block.children if token.type not in ('image', 'html_inline')
+            ))
+        elif block.type in ('fence', 'code_block'):
+            blocks.append(block.content)
+    return normalized in ' '.join(' '.join(blocks).split())
 
 
 def initialize_chat_turns(db):
@@ -39,6 +60,11 @@ def initialize_chat_turns(db):
 
     if 'reply_to_message_id' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
         db.execute('ALTER TABLE chat_turns ADD COLUMN reply_to_message_id TEXT')
+    if 'reply_excerpt' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
+        db.execute('ALTER TABLE chat_turns ADD COLUMN reply_excerpt TEXT')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS clear_reply_excerpt AFTER DELETE ON messages BEGIN
+        UPDATE chat_turns SET reply_excerpt=NULL WHERE reply_to_message_id=OLD.id AND reply_excerpt IS NOT NULL;
+    END''')
     if 'attachment_ids' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
         db.execute("ALTER TABLE chat_turns ADD COLUMN attachment_ids TEXT NOT NULL DEFAULT '[]'")
 
@@ -80,6 +106,8 @@ class ChatTurns:
         if row['reply_to_message_id']:
             try: reply = self.sessions.message(row['session_id'], row['reply_to_message_id'])
             except ValueError: pass
+            if reply and row['reply_excerpt']:
+                reply = dict(reply, content=row['reply_excerpt'])
         from harness.persistence.chat_attachments import ChatAttachments
         attachment_ids = json.loads(row['attachment_ids'])
         attachments = []
@@ -140,7 +168,7 @@ class ChatTurns:
         row = self.db.execute('SELECT content FROM messages WHERE id=?', (message_id,)).fetchone()
         return row[0] if row else None
 
-    def accept(self, identifier, session_id, message, reply_to_message_id=None, attachment_ids=None, model_id='gpt-6-luna'):
+    def accept(self, identifier, session_id, message, reply_to_message_id=None, attachment_ids=None, model_id='gpt-6-luna', reply_excerpt=None):
         if not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', identifier):
             raise ValueError('Invalid chat request ID')
 
@@ -150,18 +178,24 @@ class ChatTurns:
         def work():
             existing = self.get(identifier)
             if existing:
-                if (existing['sessionId'] != session_id or self.message_content(existing['userMessageId']) != message
+                stored_excerpt = self.db.execute('SELECT reply_excerpt FROM chat_turns WHERE id=?', (identifier,)).fetchone()[0]
+                if (stored_excerpt != reply_excerpt or existing['sessionId'] != session_id or self.message_content(existing['userMessageId']) != message
                         or existing['replyToMessageId'] != reply_to_message_id or existing['attachmentIds'] != attachment_ids or existing['modelId'] != model_id):
                     raise ValueError('Chat request ID already belongs to another message')
                 return existing
             self.sessions.active(session_id)
             ChatAttachments(self.store).validate_ids(session_id, attachment_ids)
-            if reply_to_message_id is not None: self.sessions.message(session_id, reply_to_message_id)
+            target = self.sessions.message(session_id, reply_to_message_id) if reply_to_message_id is not None else None
+            if reply_excerpt is not None:
+                if not target or not isinstance(reply_excerpt, str) or not reply_excerpt.strip() or len(reply_excerpt) > 1800:
+                    raise ValueError('Invalid reply excerpt')
+                if not matches_excerpt(target, reply_excerpt):
+                    raise ValueError('Reply excerpt does not match the selected message')
             user_message = self.store.add_message('user', message, run_id=identifier, session_id=session_id)
             now = now_ms()
             self.db.execute('''INSERT INTO chat_turns
-                (id,session_id,status,user_message_id,created_at,updated_at,reply_to_message_id,attachment_ids,model_id) VALUES (?,?,'queued',?,?,?,?,?,?)''',
-                (identifier, session_id, user_message['id'], now, now, reply_to_message_id, json.dumps(attachment_ids), model_id))
+                (id,session_id,status,user_message_id,created_at,updated_at,reply_to_message_id,attachment_ids,model_id,reply_excerpt) VALUES (?,?,'queued',?,?,?,?,?,?,?)''',
+                (identifier, session_id, user_message['id'], now, now, reply_to_message_id, json.dumps(attachment_ids), model_id, reply_excerpt))
             return self.get(identifier)
 
         return self.store._tx(work)
