@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from dataclasses import is_dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -13,6 +13,43 @@ from typing import Any
 from harness.agents.capabilities import AgentCapabilities
 from harness.agents.tools import _build_tools
 from harness.core.callbacks import _invoke
+
+
+class ModelRequestError(ValueError):
+    def __init__(self, status=None):
+        self.transient = status in (408, 503, 504)
+        if self.transient:
+            message = 'Model service temporarily unavailable. Try again later.'
+        elif status in (401, 403):
+            message = 'Model access denied. Check account credentials and permissions.'
+        elif status == 404:
+            message = 'Selected model unavailable. Refresh the model list.'
+        elif status in (400, 422):
+            message = 'Model rejected the input. Check supported tools and parameters.'
+        elif status in (402, 429):
+            message = 'Model quota or rate limit reached. Check account limits.'
+        else:
+            message = 'Model request failed. Check model availability and tool support.'
+        super().__init__(message)
+
+
+class ModelClient(AsyncClient):
+    async def send(self, request, **kwargs):
+        response = await super().send(request, **kwargs)
+        if not response.is_error:
+            return response
+        status = response.status_code
+        try:
+            await response.aread()
+            body = response.json()
+            error = body.get('error') if isinstance(body, dict) else None
+            if isinstance(error, dict) and error.get('code') in ('insufficient_quota', 'billing_hard_limit_reached'):
+                status = 402
+        except ValueError:
+            pass
+        finally:
+            await response.aclose()
+        return Response(status, request=request, json={'error': {'message': str(ModelRequestError(status))}})
 
 
 def _citation_urls(value: Any) -> set[str]:
@@ -64,7 +101,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
             Agent, ModelSettings, OpenAIProvider, Runner, WebSearchTool,
             RunConfig, ToolsToFinalOutputResult, function_tool, set_tracing_disabled,
         )
-        from openai import AsyncOpenAI
+        from openai import APIError, APITimeoutError, AsyncOpenAI
     except ImportError as exc:
         raise RuntimeError("Install the OpenAI Agents SDK and OpenAI Python client.") from exc
 
@@ -89,12 +126,17 @@ async def run_assistant(config: Any, prompt: str, context: str,
             if caps.research_stage:
                 raise ValueError('Choose a connected ChatGPT model for hosted web research.')
             caps = replace(caps, web_search=False)
-        client_http = AsyncClient(trust_env=False, follow_redirects=False,
+        client_http = ModelClient(trust_env=False, follow_redirects=False,
                                   transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None)
         client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
                              http_client=client_http)
     else:
-        client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
+        options = dict(client_options or {})
+        if caps.read_only and caps.research_stage == 'verify':
+            options['max_retries'] = 0
+        if 'http_client' not in options:
+            options['http_client'] = ModelClient(follow_redirects=True)
+        client = AsyncOpenAI(api_key=config.api_key, **options)
     if proxy:
         client_http.event_hooks['response'].append(capture_model)
     provider = OpenAIProvider(openai_client=client, use_responses=not proxy or chatgpt)
@@ -160,9 +202,19 @@ async def run_assistant(config: Any, prompt: str, context: str,
                   tools=tools, model_settings=settings,
                   tool_use_behavior=finish_on_reaction if caps.react_to_message else "run_llm_again")
     try:
-        async with asyncio.timeout(caps.timeout):
-            result = await Runner.run(agent, prompt, max_turns=caps.max_turns,
-                                      run_config=RunConfig(model_provider=provider))
+        try:
+            async with asyncio.timeout(caps.timeout):
+                result = await Runner.run(agent, prompt, max_turns=caps.max_turns,
+                                          run_config=RunConfig(model_provider=provider))
+        except APITimeoutError:
+            raise ModelRequestError(408) from None
+        except APIError as exc:
+            status = 402 if exc.code == 'insufficient_quota' else getattr(exc, 'status_code', None)
+            raise ModelRequestError(status) from None
+        except Exception:
+            if proxy:
+                raise ModelRequestError() from None
+            raise
         usage = result.context_wrapper.usage
         if caps.on_usage:
             await _invoke(caps.on_usage, int(usage.input_tokens), int(usage.output_tokens))
@@ -186,9 +238,5 @@ async def run_assistant(config: Any, prompt: str, context: str,
             if not isinstance(output, str) or not output.strip():
                 raise ValueError('Research stage returned no text. Retry this stage.')
         return output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, default=str)
-    except Exception:
-        if proxy:
-            raise ValueError('LiteLLM model request failed. Check model availability and tool support.') from None
-        raise
     finally:
         await client.close()

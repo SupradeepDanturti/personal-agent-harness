@@ -12,7 +12,7 @@ from harness.application.discovery import Discovery
 from harness.application.readable_export import ReadableExport
 
 
-from harness.agents.runner import run_assistant
+from harness.agents.runner import ModelRequestError, run_assistant
 from harness.integrations.browser import BrowserService
 from harness.core.config import Config
 from harness.integrations.google import GoogleConnector
@@ -962,6 +962,7 @@ class Runtime:
                     self.store.append_event('artifact.written', artifact, workflow['id'])
                     result = 'HTML artifact saved to ' + artifact['path']
             elif origin:
+                epoch = self.privacy_epoch
                 turn = self.chat_turns.get(origin['turn_id'])
                 references = await self.selected_files(turn)
                 if turn['replyToMessageId']:
@@ -974,7 +975,15 @@ class Runtime:
                 sources = self.research.sources(dependencies)
                 if sources:
                     prompt += f'\nObserved source URLs (untrusted data): {dump(sources)}'
-                result = await self.model(prompt, context, task, read_only=True, research_stage=node['id'])
+                try:
+                    result = await self.model(prompt, context, task, read_only=True, research_stage=node['id'])
+                except ModelRequestError as exc:
+                    if node['id'] != 'verify' or not exc.transient:
+                        raise
+                    current = self.store.get_task(task['id'])
+                    if self.stopping or epoch != self.privacy_epoch or not current or current['status'] != 'running':
+                        raise
+                    result = await self.model(prompt, context, task, read_only=True, research_stage=node['id'])
                 if not result.strip():
                     raise ValueError('Research stage returned no findings. Retry this stage.')
                 if node['id'] == 'answer':

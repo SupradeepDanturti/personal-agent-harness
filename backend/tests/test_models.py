@@ -82,7 +82,7 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         remembered = []
         config = selected_config(self.config, 'litellm:opencode-alpha')
-        with patch('harness.agents.runner.AsyncClient', return_value=client):
+        with patch('harness.agents.runner.ModelClient', return_value=client):
             result = await run_assistant(config, 'Remember this', '', AgentCapabilities(remember=remembered.append, web_search=True))
         self.assertEqual(result, 'Saved')
         self.assertEqual(remembered, ['Test preference'])
