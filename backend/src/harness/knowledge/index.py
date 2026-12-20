@@ -72,19 +72,22 @@ class HistoryIndex:
         terms = list(dict.fromkeys(t.lower() for t in terms if len(t) > 1))[:60]
         if not terms: return []
         expression = ' OR '.join('"' + t.replace('"', '""') + '"' for t in terms)
-        rows = self.store.db.execute('''SELECT message_id,role,created_at,content,
+        rows = self.store.db.execute('''SELECT message_id,role,created_at,content,c.session_id,c.session_title,
             snippet(history_index,2,'[',']',' … ',56) AS excerpt,bm25(history_index) AS score
-            FROM history_index WHERE history_index MATCH ? AND (NOT ? OR NOT EXISTS
-                (SELECT 1 FROM undispatched_chat_messages WHERE message_id=history_index.message_id))
+            FROM history_index JOIN chat_recall_sources c ON c.id=history_index.message_id
+            WHERE history_index MATCH ? AND (NOT ? OR c.eligible)
             ORDER BY score LIMIT ?''',
             (expression, for_agent, max(1, min(40, int(limit))))).fetchall()
-        return [dict(id=r['message_id'], role=r['role'], createdAt=int(r['created_at']), excerpt=r['excerpt'], score=r['score'],
+        return [dict(id=r['message_id'], role=r['role'], createdAt=int(r['created_at']), excerpt=r['excerpt'][:600], score=r['score'],
+            sessionId=r['session_id'], sessionTitle=r['session_title'],
             _digest=hashlib.sha256(r['content'].encode()).hexdigest()) for r in rows]
 
-    def validate_results(self, results):
+    def validate_results(self, results, *, for_agent=False):
         answer = []
         for result in results:
-            row = self.store.db.execute('SELECT content FROM messages WHERE id=?', (result['id'],)).fetchone()
+            row = self.store.db.execute('''SELECT m.content FROM messages m JOIN chat_recall_sources c ON c.id=m.id
+                WHERE m.id=? AND c.session_id=? AND c.session_title=? AND (NOT ? OR c.eligible)''',
+                (result['id'], result['sessionId'], result['sessionTitle'], for_agent)).fetchone()
             if row and hashlib.sha256(row['content'].encode()).hexdigest()==result['_digest']:
                 answer.append({k:v for k,v in result.items() if k!='_digest'})
         return answer

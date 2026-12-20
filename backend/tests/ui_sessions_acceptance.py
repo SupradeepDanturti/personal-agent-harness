@@ -42,7 +42,8 @@ class SessionUIAcceptance(unittest.TestCase):
             marker = f"\ue200cite\ue202message:{source['id']}\ue201"
             caps.on_usage(3, 3)
             return (f"Colors {marker} again {marker} \ue200cite\ue202message:{seed['other']}\ue201 "
-                    f"\ue200cite\ue202task:bogus\ue201\n\nExample `{marker}`")
+                    f"\ue200cite\ue202task:bogus\ue201\n\nPlain message:{source['id']} and `message:{source['id']}` "
+                    f"and [Original](message:{source['id']}) [Unverified](message:{seed['other']})\n\nExample `{marker}`")
 
         def factory(config, store):
             runtime = Runtime(config, store=store, runner=runner)
@@ -69,12 +70,14 @@ class SessionUIAcceptance(unittest.TestCase):
                     composer.fill('Which colors?')
                     composer.press('Enter')
                     links = page.get_by_role('button', name='Source 1', exact=True)
-                    expect(links).to_have_count(2)
+                    expect(links).to_have_count(5)
                     expect(page.locator('.chat-markdown p').first).to_have_text(
                         'Colors Source 1 again Source 1 [Source unavailable] [Source unavailable]')
+                    expect(page.locator('.chat-markdown p').nth(1)).to_have_text(
+                        'Plain Source 1 and Source 1 and Source 1 [Source unavailable]')
                     expect(page.locator('.chat-markdown code')).to_contain_text('\ue200cite')
                     page.reload()
-                    expect(links).to_have_count(2)
+                    expect(links).to_have_count(5)
                     composer.fill('Keep this draft')
                     links.first.press('Enter')
                     expect(page.locator(f"article[data-message-id='{seed['source']}']")).to_be_focused()
