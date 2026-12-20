@@ -103,24 +103,34 @@ async def _conversation(runtime, case, live):
                                             owner=True, privacy_revision=store.revision())
         reference = f"document:{corrected['id']}"
 
-    results = runtime.recall.search(case['query'], limit=3)['results']
+    results = runtime.recall.search(case['query'], limit=3, for_agent=True)['results']
     identities = [f"{result['kind']}:{result['id']}" for result in results]
     rank = identities.index(reference) + 1 if reference in identities else None
     if live:
-        packet = build_context_packet(store, case['query'], target_session)
+        if case['kind'] == 'conversation':
+            sources = results
+            excerpts = '\n'.join(json.dumps(item, ensure_ascii=False) for item in sources)
+            context = 'RELEVANT RETAINED SOURCES (EXCERPTS)\n' + excerpts
+        else:
+            packet = build_context_packet(store, case['query'], target_session)
+            sources, context = packet['sources'], packet['text']
         prompt = (f"{case['query']}\nUse only the supplied context. Prefer current owner corrections. "
                   'Return a JSON object with an answer string and source string formatted as kind:id.')
         try:
-            answer = await runtime.model(prompt, packet['text'], read_only=True, no_tools=True,
+            answer = await runtime.model(prompt, context, read_only=True, no_tools=True,
                                          diagnostic_run_id=str(uuid4()))
             completed = True
         except Exception:
             answer, completed = '', False
-        sources = packet['sources']
     else:
         turn, answer = await _chat(runtime, case, target_session)
         completed = turn['status'] == 'succeeded'
-        sources = (turn.get('context') or {}).get('sources', [])
+        if case['kind'] == 'conversation':
+            history = runtime.chats.messages(target_session)['messages']
+            reply = next((row for row in history if row['id'] == turn['assistantMessageId']), {})
+            sources = [dict(kind='message', id=item['id']) for item in reply.get('citations', [])]
+        else:
+            sources = (turn.get('context') or {}).get('sources', [])
     response = _read_answer(answer)
     checks = dict(retrieval=rank == 1,
                   provenance=response.get('source') == reference
