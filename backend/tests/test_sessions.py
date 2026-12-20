@@ -202,9 +202,14 @@ class SessionRuntimeTests(OfflineAsyncCase):
         side = self.runtime.chats.create({})
         started = asyncio.Event()
         release = asyncio.Event()
+        decisions = []
         calls = []
 
         async def runner(config, prompt, context, caps):
+            if prompt.startswith('Classify follow-up'):
+                decisions.append((caps.read_only, caps.operate, 'sidemarker' in prompt))
+                caps.on_usage(1, 1)
+                return '{}'
             calls.append((prompt, context))
             if prompt == 'First prompt':
                 started.set()
@@ -234,6 +239,7 @@ class SessionRuntimeTests(OfflineAsyncCase):
             release.set()
         status, result = await side_reply
         self.assertEqual(status, 200, result)
+        self.assertEqual(decisions, [(True, None, False), (True, None, False)])
         self.assertEqual(result['message'], 'Reply for sidemarker')
         self.assertEqual([prompt for prompt, _ in calls], ['First prompt', 'Second prompt', 'Third prompt', 'sidemarker'])
         self.assertIn('Reply for First prompt', calls[1][1])

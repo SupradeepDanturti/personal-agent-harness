@@ -2,6 +2,10 @@
 
 The chat address identifies the displayed conversation. Archiving the current chat replaces that address with an active fallback when one exists. Opening an archived address displays that conversation read-only; Restore reopens it at the same address. Missing conversations and messages show an unavailable state.
 
+Each message starts or joins the queue immediately. When another message is waiting, the selected model can group one compatible follow-up from the same conversation and model. Both messages keep their own IDs and link to the shared response. The agent checks before starting, before changing state and before publishing. Attachments, explicit replies, research workflows and ambiguous requests stay separate.
+
+A clear destination correction can redirect an action before it starts. After an attempted write the agent reports the outcome and asks before making a corrective change. The original approval remains specific to its original payload. Check pending approvals before accepting one. If the server restarts during an action, the app marks the interrupted request and any claimed follow-up for review without automatically repeating the write.
+
 Visible chats revalidate every 2.5 seconds while idle and every 700 milliseconds while a turn is active. Returning focus or visibility revalidates immediately. Hidden pages pause checks, and disconnect removes the chat subscriptions. These intervals exclude request latency. Updates preserve drafts, message identity, older loaded pages and the scroll position of readers away from the end. Up to 1,000 recent messages are revalidated; use Search in this chat to open earlier history.
 
 Search chats filters titles, including the Main chat alias. Search in this chat searches retained message bodies locally and returns up to 50 matches. Opening a match loads at most 50 messages around its ID. History sources offer the same exact-message navigation. History stores only its query and filter in the per-tab draft store and re-reads results when returning.

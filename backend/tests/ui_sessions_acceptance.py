@@ -537,6 +537,9 @@ class SessionUIAcceptance(unittest.TestCase):
         calls = []
 
         async def runner(config, prompt, context, caps):
+            if prompt.startswith('Classify follow-up'):
+                caps.on_usage(1, 1)
+                return '{}'
             calls.append(prompt)
             while not release.is_set():
                 await asyncio.sleep(0.05)
