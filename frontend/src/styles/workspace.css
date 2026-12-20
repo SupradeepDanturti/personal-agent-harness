@@ -91,7 +91,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .workspace-shell .assistant-message { justify-content: flex-start; }
 .message-bubble { border-radius: 22px; padding: 12px 17px; background: var(--ws-card); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .user-message .message-bubble p { margin: 0; white-space: pre-wrap; }
-.chat-reply-quote { margin: 0 0 8px; padding-inline-start: 8px; border-inline-start: 2px solid var(--ws-line); color: var(--ws-muted); font-size: 12px; }
+.chat-reply-quote { display: block; text-align: start; overflow-wrap: anywhere; max-width: 100%; margin: 0 0 8px; padding-inline-start: 8px; border-inline-start: 2px solid var(--ws-line); color: var(--ws-muted); font-size: 12px; }
 .chat-markdown { overflow-x: auto; }
 .chat-markdown > :first-child { margin-top: 0; }
 .chat-markdown > :last-child { margin-bottom: 0; }

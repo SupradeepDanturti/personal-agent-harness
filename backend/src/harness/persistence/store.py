@@ -189,7 +189,8 @@ class LocalStore:
         if for_agent:
             conditions.append('NOT EXISTS (SELECT 1 FROM undispatched_chat_messages WHERE message_id=m.id)')
             if session_id is not None:
-                joins+=' LEFT JOIN chat_turns t ON t.assistant_message_id=m.id LEFT JOIN messages sent ON sent.id=t.user_message_id'
+                joins+=''' LEFT JOIN messages sent ON sent.id=(
+                    SELECT user_message_id FROM chat_turns WHERE assistant_message_id=m.id ORDER BY rowid DESC LIMIT 1)'''
                 order='coalesce(sent.rowid,m.rowid) DESC,m.rowid DESC'
         if before_message is not None:
             position='coalesce(sent.rowid,m.rowid)' if for_agent and session_id is not None else 'm.rowid'

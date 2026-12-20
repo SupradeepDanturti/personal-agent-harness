@@ -27,10 +27,15 @@ def initialize_chat_turns(db):
     CREATE INDEX IF NOT EXISTS idx_chat_turns_queue ON chat_turns(status) WHERE status='queued';
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_turns_user_message ON chat_turns(user_message_id);
     CREATE INDEX IF NOT EXISTS idx_chat_turns_assistant_message ON chat_turns(assistant_message_id) WHERE assistant_message_id IS NOT NULL;
-    CREATE VIEW IF NOT EXISTS undispatched_chat_messages AS
+    DROP VIEW IF EXISTS undispatched_chat_messages;
+    CREATE VIEW undispatched_chat_messages AS
         SELECT user_message_id AS message_id FROM chat_turns
-        WHERE status='queued' OR (status='cancelled' AND run_id IS NULL);
+        WHERE status IN ('queued','claimed') OR (status='cancelled' AND run_id IS NULL);
     ''')
+
+    if 'leader_id' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
+        db.execute('ALTER TABLE chat_turns ADD COLUMN leader_id TEXT')
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_leader ON chat_turns(leader_id) WHERE leader_id IS NOT NULL')
 
     if 'reply_to_message_id' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
         db.execute('ALTER TABLE chat_turns ADD COLUMN reply_to_message_id TEXT')
@@ -81,7 +86,7 @@ class ChatTurns:
         for identifier in attachment_ids:
             try: attachments.append(ChatAttachments(self.store).metadata(row['session_id'], identifier))
             except ValueError: attachments.append(dict(id=identifier, unavailable=True))
-        return dict(modelId=row['model_id'], attachmentIds=attachment_ids, attachments=attachments, replyToMessageId=row['reply_to_message_id'], replyTo=reply, id=row['id'], sessionId=row['session_id'], status=row['status'],
+        return dict(modelId=row['model_id'], attachmentIds=attachment_ids, attachments=attachments, replyToMessageId=row['reply_to_message_id'], replyTo=reply, id=row['id'], sessionId=row['session_id'], leaderId=row['leader_id'], status='running' if row['status']=='claimed' else row['status'],
                     userMessageId=row['user_message_id'], assistantMessageId=row['assistant_message_id'],
                     runId=row['run_id'], error=row['error'],
                     context=json.loads(row['context']) if row['context'] else None,
@@ -96,12 +101,12 @@ class ChatTurns:
 
     def active(self, session_id):
         rows = self.db.execute('''SELECT * FROM chat_turns WHERE session_id=?
-            AND status IN ('queued','running') ORDER BY rowid''', (session_id,))
+            AND status IN ('queued','running','claimed') ORDER BY rowid''', (session_id,))
         return [self._view(row) for row in rows]
 
     def has_active(self, session_id):
         return self.db.execute('''SELECT 1 FROM chat_turns WHERE session_id=?
-            AND status IN ('queued','running') LIMIT 1''', (session_id,)).fetchone() is not None
+            AND status IN ('queued','running','claimed') LIMIT 1''', (session_id,)).fetchone() is not None
 
     def for_messages(self, message_ids):
         if not message_ids:
@@ -112,7 +117,24 @@ class ChatTurns:
         return [self._view(row) for row in rows]
 
     def next_queued(self):
-        return self._view(self.db.execute("SELECT * FROM chat_turns WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone())
+        return self._view(self.db.execute("SELECT * FROM chat_turns WHERE status IN ('queued','claimed') ORDER BY rowid LIMIT 1").fetchone())
+
+    def claim(self, leader, candidate):
+        def work():
+            current = self.next_queued()
+            if current != candidate or self.get(leader['id'])['status'] != 'running':
+                return False
+            return self.db.execute("""UPDATE chat_turns SET status='claimed',leader_id=?,updated_at=?
+                WHERE id=? AND session_id=? AND model_id=? AND status='queued'""",
+                (leader['id'], now_ms(), candidate['id'], leader['sessionId'], leader['modelId'])).rowcount == 1
+        return self.store._tx(work)
+
+    def follower(self, identifier):
+        return self._view(self.db.execute('SELECT * FROM chat_turns WHERE leader_id=?', (identifier,)).fetchone())
+
+    def reacted(self, turn):
+        return self.db.execute("""SELECT 1 FROM chat_message_reactions
+            WHERE message_id=? AND actor='assistant'""", (turn['userMessageId'],)).fetchone() is not None
 
     def message_content(self, message_id):
         row = self.db.execute('SELECT content FROM messages WHERE id=?', (message_id,)).fetchone()
@@ -149,34 +171,40 @@ class ChatTurns:
                                (now_ms(), identifier)).rowcount == 1
 
     def save_context(self, identifier, context):
-        self.db.execute("UPDATE chat_turns SET context=? WHERE id=? AND status='running'", (json.dumps(context), identifier))
+        self.db.execute("UPDATE chat_turns SET context=? WHERE id=? AND status IN ('running','claimed')", (json.dumps(context), identifier))
 
     def link_run(self, identifier, run_id):
         self.db.execute('UPDATE chat_turns SET run_id=? WHERE id=?', (run_id, identifier))
 
-    def complete(self, identifier, text, recalled_messages=()):
+    def complete(self, identifier, text, recalled_messages=(), follower_error=None):
         def work():
             turn = self.get(identifier)
             if turn['status'] != 'running':
                 return
-            reacted = self.db.execute("""SELECT 1 FROM chat_message_reactions
-                WHERE message_id=? AND actor='assistant'""", (turn['userMessageId'],)).fetchone()
             reply_id = None
-            if not reacted:
+            if self.follower(identifier) or not self.reacted(turn):
                 reply_id = self.store.add_message('assistant', text, run_id=turn['runId'], session_id=turn['sessionId'])['id']
                 cited = set(re.findall(r'message:([\w-]+)', text))
                 self.db.executemany('INSERT INTO chat_citations VALUES (?,?)',
                                     [(reply_id, source) for source in cited.intersection(recalled_messages)])
-            self.db.execute("UPDATE chat_turns SET status='succeeded',assistant_message_id=?,updated_at=? WHERE id=?",
-                            (reply_id, now_ms(), identifier))
+            self.db.execute("UPDATE chat_turns SET status='succeeded',assistant_message_id=?,updated_at=? WHERE id=? OR leader_id=?",
+                            (reply_id, now_ms(), identifier, identifier))
+            if follower_error:
+                self.db.execute("UPDATE chat_turns SET status='failed',error=? WHERE leader_id=?", (follower_error, identifier))
 
         self.store._tx(work)
 
     def stop(self, identifier, status, error):
-        self.db.execute("UPDATE chat_turns SET status=?,error=?,updated_at=? WHERE id=? AND status IN ('queued','running')",
-                        (status, error, now_ms(), identifier))
+        def work():
+            if status == 'failed':
+                self.db.execute("""UPDATE chat_turns SET status='queued',leader_id=NULL,updated_at=?
+                    WHERE leader_id=? AND status='claimed' AND run_id IS NULL""", (now_ms(), identifier))
+            self.db.execute("""UPDATE chat_turns SET status=?,error=?,updated_at=?
+                WHERE (id=? OR leader_id=?) AND status IN ('queued','running','claimed')""",
+                (status, error, now_ms(), identifier, identifier))
+        self.store._tx(work)
 
     def recover(self):
         self.db.execute("""UPDATE chat_turns SET status='interrupted',error=?,updated_at=?
-            WHERE status='running'""",
+            WHERE status IN ('running','claimed')""",
             ('Server restarted during this reply. Review any proposed actions before sending again.', now_ms()))
