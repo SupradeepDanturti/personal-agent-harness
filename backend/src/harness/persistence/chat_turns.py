@@ -207,6 +207,20 @@ class ChatTurns:
     def save_context(self, identifier, context):
         self.db.execute("UPDATE chat_turns SET context=? WHERE id=? AND status IN ('running','claimed')", (json.dumps(context), identifier))
 
+    def record_operation(self, identifier, operation, status):
+        turn = self.get(identifier)
+        if not turn or turn['status'] != 'running':
+            return
+        context = turn['context'] or {}
+        receipts = context.setdefault('operations', [])
+        if status == 'started':
+            receipts.append(dict(operation=operation, status=status))
+        elif receipts and receipts[-1]['operation'] == operation and receipts[-1]['status'] == 'started':
+            receipts[-1]['status'] = status
+        else:
+            return
+        self.save_context(identifier, context)
+
     def link_run(self, identifier, run_id):
         self.db.execute('UPDATE chat_turns SET run_id=? WHERE id=?', (run_id, identifier))
 
@@ -239,6 +253,12 @@ class ChatTurns:
         self.store._tx(work)
 
     def recover(self):
-        self.db.execute("""UPDATE chat_turns SET status='interrupted',error=?,updated_at=?
+        self.db.execute("""UPDATE chat_turns SET status='interrupted',
+            error=? || CASE WHEN EXISTS (
+                SELECT 1 FROM json_each(context, '$.operations') WHERE json_extract(value, '$.status')='completed')
+                THEN ' At least one write completed. Check the results before retrying.'
+                WHEN json_array_length(context, '$.operations') > 0
+                THEN ' Tool calls were attempted and may have taken effect. Check the results before retrying.'
+                ELSE '' END,updated_at=?
             WHERE status IN ('running','claimed')""",
             ('Server restarted during this reply. Review any proposed actions before sending again.', now_ms()))
