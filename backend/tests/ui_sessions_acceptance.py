@@ -430,6 +430,50 @@ class SessionUIAcceptance(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_chat_footer_controls(self):
+        def factory(config, store):
+            runtime = Runtime(config, store=store)
+            turns = runtime.chat_turns
+            model = 'provider/' + 'long-model-' * 7
+            turns.accept('test', 'legacy', 'Hi', model_id='litellm:account/' + model)
+            turns.start('test')
+            turns.save_context('test', dict(reportedModel=model))
+            turns.complete('test', 'Hello!')
+            return runtime
+
+        with temporary_workspace() as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist')
+            with sync_playwright() as playwright, serve(config, factory) as origin:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(origin)
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    actions = page.get_by_role('group', name='Message actions')
+                    expect(actions).to_have_count(2)
+                    model = page.locator('.message-model')
+                    for width in (1366, 390):
+                        page.set_viewport_size(dict(width=width, height=850))
+                        for group in actions.all():
+                            controls = group.get_by_role('button')
+                            expect(controls).to_have_count(3)
+                            boxes = [item.bounding_box() for item in controls.all()]
+                            for previous, current in zip(boxes, boxes[1:]):
+                                self.assertLessEqual(previous['x'] + previous['width'], current['x'])
+                                self.assertAlmostEqual(previous['y'], current['y'], delta=1)
+                            self.assertLessEqual(boxes[-1]['x'] + boxes[-1]['width'], width)
+                        model.locator('summary').click()
+                        expect(model).to_contain_text('Gateway reported')
+                        box = model.bounding_box()
+                        self.assertLessEqual(box['y'] + box['height'], actions.last.bounding_box()['y'])
+                        model.locator('summary').click()
+                finally:
+                    browser.close()
+
     def test_related_messages_share_one_reply_after_reload(self):
         release = threading.Event()
         movies = 'Add Interstellar to my movie list'

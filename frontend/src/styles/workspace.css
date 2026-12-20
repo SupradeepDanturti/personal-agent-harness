@@ -89,7 +89,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .message-body { max-width: min(88%,700px); min-width: 0; }
 .workspace-shell .user-message { justify-content: flex-end; }
 .workspace-shell .assistant-message { justify-content: flex-start; }
-.message-bubble { border-radius: 22px; padding: 12px 17px; background: var(--ws-card); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.message-bubble { width: fit-content; max-width: 100%; border-radius: 22px; padding: 12px 17px; background: var(--ws-card); font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .user-message .message-bubble p { margin: 0; white-space: pre-wrap; }
 .chat-reply-quote { display: block; text-align: start; overflow-wrap: anywhere; max-width: 100%; margin: 0 0 8px; padding-inline-start: 8px; border-inline-start: 2px solid var(--ws-line); color: var(--ws-muted); font-size: 12px; }
 .chat-markdown { overflow-x: auto; }
@@ -111,12 +111,29 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .chat-markdown .chat-citation:is(:hover, :focus-visible) { text-decoration: underline; }
 .chat-markdown table { border-collapse: collapse; }
 .chat-markdown :where(th, td) { border: 1px solid var(--ws-line); padding: .3em .55em; }
-.user-message .message-bubble { background: var(--ws-user); color: #fff5f0; border-bottom-right-radius: 7px; }
+.user-message .message-bubble { margin-inline-start: auto; background: var(--ws-user); color: #fff5f0; border-bottom-right-radius: 7px; }
 .assistant-message .message-bubble { border-bottom-left-radius: 7px; }
-.chat-message-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chat-message-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .user-message .chat-message-actions { justify-content: flex-end; }
-.message-copy { border: 0; background: transparent; color: var(--ws-muted); font-size: 10px; padding: 4px 6px; opacity: 0; transition: opacity .15s; }
-.message:hover .message-copy,.message:focus-within .message-copy { opacity: 1; }
+.chat-message-actions > button, .message-reaction-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.chat-message-actions > button:is(:hover,:focus-visible):enabled,
+.message-reaction-trigger:is(:hover,:focus-visible,[aria-expanded="true"],.has-reaction) {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.chat-message-actions > button:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
 .message-turn-status { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 5px; color: var(--ws-muted); font-size: 11px; }
 .message-turn-status button { border: 0; background: transparent; color: inherit; padding: 4px 6px; text-decoration: underline; }
 .workspace-shell .thinking { max-width: 760px; margin: 0 auto; font-size: 12px; color: var(--ws-muted); padding: 8px 0; }
@@ -266,7 +283,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
   .workspace-shell .conversation { padding: 20px 13px 10px; }
   .message-body { max-width: 95%; }
   .message-bubble { padding: 11px 13px; font-size: 13px; border-radius: 18px; }
-  .message-copy { opacity: 1; }
   .composer-dock { padding: 10px 10px 12px; }
   .workspace-shell .composer { padding: 11px 13px 8px; border-radius: 23px; }
   .workspace-shell .composer-footer>span { display: none; }
