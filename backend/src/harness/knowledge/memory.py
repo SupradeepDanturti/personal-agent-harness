@@ -135,7 +135,7 @@ def build_context_packet(store, query='', session_id=None):
     section('RECENT CONVERSATION', '\n'.join(recent), 4200)
     matches = []
     if query.strip():
-        matches = RecallIndex(store).search(query[:1000], limit=5, for_agent=True)['results']
+        matches = RecallIndex(store).search(query[:1000], limit=5, for_agent=True, session_id=session_id)['results']
         section('RELEVANT RETAINED SOURCES (EXCERPTS)', '\n'.join(json.dumps(r, ensure_ascii=False) for r in matches), 2000)
     context = '\n\n'.join(parts)[:CONTEXT_CHARACTER_LIMIT]
     candidates = ([dict(id=m['id'],kind='message',title=m['role']+' conversation') for m in recent_messages]

@@ -20,26 +20,44 @@ const markdownPlugins = [remarkGfm];
 
 function citationPlugin(sources: Map<string, string>) {
   const numbers = new Map<string, number>();
+  function citation(ref: string): RootContent {
+    const id = /^message:([\w-]+)$/.exec(ref)?.[1];
+    if (!id || !sources.has(id)) return { type: "text", value: "[Source unavailable]" };
+    if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
+    return { type: "element", tagName: "button", properties: { "data-source": id },
+      children: [{ type: "text", value: `Source ${numbers.get(id)}` }] };
+  }
+
   function expand(node: RootContent, linked = false): RootContent[] {
-    if (node.type === "element" && !["code", "pre"].includes(node.tagName)) {
+    if (node.type === "element") {
+      if (node.tagName === "pre") return [node];
+      if (node.tagName === "code") {
+        const child = node.children[0];
+        if (!linked && node.children.length === 1 && child?.type === "text" && /^message:[\w-]+$/.test(child.value)) {
+          return [citation(child.value)];
+        }
+        return [node];
+      }
+      const href = node.properties.href;
+      if (!linked && node.tagName === "a" && typeof href === "string" && href.startsWith("message:")) {
+        return [citation(href)];
+      }
       node.children = node.children.flatMap(child => expand(child, linked || node.tagName === "a")) as HastElement["children"];
     }
-    if (node.type !== "text" || !node.value.includes("\uE200")) return [node];
+    if (node.type !== "text") return [node];
     const parts: RootContent[] = [];
     let offset = 0;
-    for (const match of node.value.matchAll(/\uE200([^\uE200\uE201\n]*)\uE201/g)) {
+    for (const match of node.value.matchAll(/\uE200([^\uE200\uE201\n]*)\uE201|\bmessage:([\w-]+)/g)) {
+      if (match[2] && (linked || !sources.has(match[2]))) continue;
       parts.push({ type: "text", value: node.value.slice(offset, match.index) });
       offset = match.index! + match[0].length;
+      if (match[2]) {
+        parts.push(citation(match[0]));
+        continue;
+      }
       const [kind, ...refs] = match[1].split("\uE202");
-      for (const ref of new Set(kind === "cite" && refs.length ? refs : [""])) {
-        const id = /^message:([\w-]+)$/.exec(ref)?.[1];
-        if (!id || !sources.has(id) || linked) {
-          parts.push({ type: "text", value: "[Source unavailable]" });
-          continue;
-        }
-        if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
-        parts.push({ type: "element", tagName: "button", properties: { "data-source": id },
-          children: [{ type: "text", value: `Source ${numbers.get(id)}` }] });
+      for (const ref of new Set(kind === "cite" && refs.length && !linked ? refs : [""])) {
+        parts.push(citation(ref));
       }
     }
     parts.push({ type: "text", value: node.value.slice(offset) });

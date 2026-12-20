@@ -19,6 +19,51 @@ class ChatReferenceTests(OfflineAsyncCase):
         response = await self.runtime.dispatch(method or ('GET' if body is None else 'POST'), '/api' + parsed.path, body, dict(parse_qsl(parsed.query)))
         return response.status_code, json.loads(response.body)
 
+    async def test_cross_chat_search_is_optional_and_only_retrieved_citations_resolve(self):
+        origin = self.runtime.chats.create({'title': 'Orchid design'})
+        other = self.runtime.chats.create({'title': 'Follow up'})
+        with closing(LocalStore(self.runtime.config.database_path)) as writer:
+            source = writer.add_message('user', 'Orchid chose vermilion', session_id=origin['id'])['id']
+            unseen = writer.add_message('user', 'Unrelated fact', session_id=origin['id'])['id']
+
+        async def runner(config, prompt, context, caps):
+            self.assertNotIn('vermilion', context)
+            self.assertNotIn(source, context)
+            caps.on_usage(5, 5)
+            if prompt == 'Write a poem':
+                return 'Poem'
+            operation, key = ('history_search', 'messages') if prompt.endswith('?') else ('recall_search', 'results')
+            results = await caps.operate(operation, '{"query":"Orchid"}')
+            hit = next(row for row in results[key] if row['id'] == source)
+            self.assertEqual((hit['sessionId'], hit['sessionTitle']), (origin['id'], origin['title']))
+            self.assertIn('vermilion', hit['excerpt'])
+            return f'[Source](message:{source}) [Invented](message:{unseen})'
+
+        self.runtime.runner = runner
+        for session, prompt in [('legacy', 'Orchid color?'), (other['id'], 'Write a poem'), (other['id'], 'Recall Orchid')]:
+            status, result = await self.request('/chat', dict(sessionId=session, message=prompt, requestId=prompt.split()[0]))
+            self.assertEqual(status, 200, result)
+            reply = self.runtime.chats.messages(session)['messages'][-1]
+            expected = [] if prompt == 'Write a poem' else [dict(id=source, sessionId=origin['id'])]
+            self.assertEqual(reply.get('citations', []), expected)
+        self.runtime.store.db.execute('DELETE FROM messages WHERE id=?', (source,))
+        self.assertNotIn('citations', self.runtime.chats.messages('legacy')['messages'][-1])
+        self.assertFalse(self.runtime.recall.search('vermilion', for_agent=True)['results'])
+        self.assertFalse((await self.runtime.search_history('vermilion', for_agent=True))['messages'])
+
+    async def test_retired_and_undispatched_chat_messages_are_unavailable_to_agents(self):
+        store = self.runtime.store
+        source = store.add_message('user', 'Hiddenorchid original')['id']
+        candidates = self.runtime.history_index.search('Hiddenorchid', for_agent=True)
+        store.db.execute('INSERT INTO retired_document_sources VALUES (?)', ('message:' + source,))
+        queued = self.runtime.chat_turns.accept('pending', 'legacy', 'Hiddenorchid pending')
+        self.assertFalse(self.runtime.history_index.validate_results(candidates, for_agent=True))
+        self.assertFalse(self.runtime.recall.search('Hiddenorchid', for_agent=True)['results'])
+        self.assertFalse((await self.runtime.search_history('Hiddenorchid', for_agent=True))['messages'])
+        for identifier in (source, queued['userMessageId']):
+            with self.assertRaises(ValueError):
+                self.runtime.recall.read('message', identifier, for_agent=True)
+
     async def test_search_window_location_and_cross_chat_validation(self):
         chat = self.runtime.chats.create({'title': 'Search fixture'})
         ids = []

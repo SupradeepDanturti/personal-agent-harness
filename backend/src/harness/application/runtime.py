@@ -514,6 +514,8 @@ class Runtime:
             reading = operation in READ_ONLY or (
                 operation in ('files', 'memory_documents', 'spaces', 'goals') and args.get('action') in ('list', 'read'))
             output = await dispatch() if reading or not chat_turn_id else await mutate(operation, args, dispatch)
+            if recalled_messages is not None and operation == 'history_search':
+                recalled_messages.update(source['id'] for source in output['messages'])
             if recalled_messages is not None and operation in ('recall_search', 'recall_read'):
                 sources = output['results'] if operation == 'recall_search' else [output]
                 recalled_messages.update(source['id'] for source in sources if source['kind'] == 'message')
@@ -1130,7 +1132,7 @@ class Runtime:
             if not isinstance(ids,list) or any(not isinstance(x,str) for x in ids): raise ValueError('Invalid history ranking')
             by_id={r['id']:r for r in results}; results=[by_id[i] for i in dict.fromkeys(ids[:10]) if i in by_id]
         if epoch!=self.privacy_epoch: raise ValueError('History changed or was forgotten during search; repeat query')
-        return {'messages':self.history_index.validate_results(results), 'mode':model_id+'-expanded-ranked' if semantic else 'full-history-keyword',
+        return {'messages':self.history_index.validate_results(results, for_agent=for_agent), 'mode':model_id+'-expanded-ranked' if semantic else 'full-history-keyword',
             'index':self.history_index.status(), 'candidateLimit':20, 'limitation':'Every retained message is indexed; semantic recall depends on query expansion and bounded candidates, not a vector embedding model.'}
 
     async def dispatch(self, method, path, body=None, query=None):

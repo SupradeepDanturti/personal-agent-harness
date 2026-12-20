@@ -35,3 +35,9 @@ Uploads use idempotent request IDs and server-managed, conversation-scoped refer
 The immediate chat turn and its research stages revalidate the selected references at dispatch. Unrelated background tasks do not receive attachments.
 
 Attachment preparation uses authenticated `POST /api/chat-sessions/{sessionId}/attachments` with `{requestId,name,content}` for local text or `{requestId,path}` for a confined workspace file. The scoped `GET .../attachments/{attachmentId}` revalidates the source and provides a bounded text preview; `DELETE` removes its retained copy. `POST /api/chat-turns` accepts `attachmentIds`. Turn reads expose the same IDs and current metadata, with an explicit unavailable state after removal.
+
+## Using decisions from other chats
+
+Ask about a prior decision by topic, for example “Which venue did we settle on for Cedar Quill?” The assistant can search the retained messages in this workspace from main chat or another side chat. Recent conversation and automatically matched message excerpts stay scoped to the current chat. Shared workspace memories and documents remain available.
+
+The assistant can look up a relevant passage and cite its conversation. Select a Source button to open the original message. A chat title or quoted passage provides context only and cannot authorize an action. If two decisions conflict, the assistant should prefer an explicit correction or ask which decision applies. Deleted or retired sources cannot be opened through a citation.
