@@ -490,7 +490,7 @@ class LocalStore:
             AND (status NOT IN ('pending','approved') OR expires_at>?) LIMIT 1""",
             (task_id, *statuses, _now())).fetchone() is not None
 
-    def propose_approval(self, task_id, kind, payload, summary):
+    def propose_approval(self, task_id, kind, payload, summary, *, chat_turn_id=None):
         def work():
             if task_id is not None:
                 task = self.get_task(task_id)
@@ -501,10 +501,14 @@ class LocalStore:
                 AND payload=? AND expires_at>? ORDER BY created_at DESC,rowid DESC LIMIT 1""",
                 (task_id, kind, canonical_json(payload), _now())).fetchone()
             if row:
-                return self._approval(row)
-            approval = self.create_approval(dict(taskId=task_id, kind=kind, payload=payload, summary=summary))
-            self.add_notification(dict(title='Approval needed', body=approval['summary'], taskId=task_id,
-                                       dedupeKey=f"approval:{approval['id']}"))
+                approval = self._approval(row)
+            else:
+                approval = self.create_approval(dict(taskId=task_id, kind=kind, payload=payload, summary=summary))
+                self.add_notification(dict(title='Approval needed', body=approval['summary'], taskId=task_id,
+                                           dedupeKey=f"approval:{approval['id']}"))
+            if chat_turn_id:
+                self.db.execute('INSERT OR IGNORE INTO chat_turn_approvals(turn_id,approval_id) VALUES (?,?)',
+                                (chat_turn_id, approval['id']))
             return approval
         return self._tx(work)
     def decide_approval(self,id,decision,expected_digest):

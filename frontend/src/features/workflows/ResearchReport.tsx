@@ -9,6 +9,24 @@ import { list, obj, txt } from "../../lib/format";
 
 export const OpenReport = createContext<((path: string) => void) | null>(null);
 
+function ReportSources({ sources }: { sources: Item[] }) {
+  const links = sources.flatMap(source => {
+    try {
+      const url = new URL(txt(source.url));
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return [];
+      return [<li key={url.href}><a href={url.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+        {txt(source.label) || "Source"} ({url.host})
+      </a></li>];
+    } catch {
+      return [];
+    }
+  });
+  return links.length ? <section className="report-sources" aria-label="Sources">
+    <strong>Sources</strong>
+    <ul>{links}</ul>
+  </section> : null;
+}
+
 export function ArtifactPanel({ api, path, close, navigate }: { api: Api; path: string; close: () => void; navigate: Navigate }) {
   const file = useResource(api, "/files/read?path=" + encodeURIComponent(path));
   const panel = useRef<HTMLDialogElement>(null);
@@ -33,6 +51,7 @@ export function ArtifactPanel({ api, path, close, navigate }: { api: Api; path: 
     {file.loading ? <p role="status">Opening artifact…</p> : file.error ?
       <div role="alert">{file.error} <button onClick={() => void file.reload()}>Retry</button></div> :
       <ArtifactEditor api={api} path={path} initial={txt(file.data.content)} sha={txt(file.data.sha256)} close={close} navigate={navigate} />}
+    {!file.loading && !file.error && <ReportSources sources={list(file.data, "reportSources")} />}
   </dialog>;
 }
 
@@ -68,6 +87,19 @@ export function ReportDownload({ api, path, inPanel = false }: { api: Api; path:
 export function ResearchReport({ api, research }: { api: Api; research: Item }) {
   const id = txt(research.workflowId);
   const [current, setCurrent] = useState<Item | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  async function retry() {
+    setRetrying(true);
+    setRetryError("");
+    try {
+      setCurrent(await api("/workflows/" + encodeURIComponent(id) + "/retry", {}));
+    } catch (error) {
+      setRetryError(String(error));
+    } finally {
+      setRetrying(false);
+    }
+  }
   const item = current ?? research;
   const status = txt(item.status);
   const stages = list(item, "nodes");
@@ -94,6 +126,8 @@ export function ResearchReport({ api, research }: { api: Api; research: Item }) 
       <a href={workspaceUrl("Workflows", id)}>View research workflow</a>
       <span>{item.unavailable ? "Reconnecting…" : item.modelBudget ? "Waiting for model budget" : status}{stages.length ? ` · ${done}/${stages.length} stages` : ""}</span>
     </div>
+    {status === "failed" && <Button label="Retry report" isDisabled={retrying} onClick={() => void retry()} />}
+    {retryError && <span role="alert">{retryError}</span>}
     {Boolean(item.reportPath) && <ReportDownload api={api} path={txt(item.reportPath)} />}
   </div>;
 }

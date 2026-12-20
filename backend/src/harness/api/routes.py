@@ -53,6 +53,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 page = runtime.chats.messages(id_, query.get('before'), around=query.get('around'))
                 MessageReactions(runtime.store).attach(page['messages'])
                 runtime.research.attach(page['messages'])
+                runtime.chat_turns.attach_approvals(id_, page['messages'])
                 page['turns'] = runtime.chat_turns.for_messages([message['id'] for message in page['messages'] if message['role'] == 'user'])
                 if query.get('before') is None:
                     page['latestTurn'] = runtime.chat_turns.latest(id_)
@@ -127,6 +128,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route in ('/files/read', '/files/download'):
                 path_ = query.get('path', ''); runtime.check_memory_file(path_); file = await runtime.workspace.read(path_)
                 if route.endswith('download'): return Response(file['content'], media_type='application/octet-stream', headers={'Content-Disposition': 'attachment; filename="artifact.txt"'})
+                sources = runtime.research.report_sources(path_)
+                if sources is not None:
+                    file = {**file, 'reportSources': sources}
                 return JSONResponse(file)
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':

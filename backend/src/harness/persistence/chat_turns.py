@@ -13,6 +13,8 @@ def initialize_chat_turns(db):
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL,
         user_message_id TEXT NOT NULL, assistant_message_id TEXT, run_id TEXT,
         context TEXT, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_turn_approvals (
+        turn_id TEXT NOT NULL, approval_id TEXT NOT NULL, PRIMARY KEY(turn_id, approval_id));
     CREATE TABLE IF NOT EXISTS chat_citations (
         reply_id TEXT NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(reply_id, source_id));
     CREATE INDEX IF NOT EXISTS idx_chat_citations_source ON chat_citations(source_id);
@@ -46,6 +48,26 @@ def initialize_chat_turns(db):
 
 
 class ChatTurns:
+    def attach_approvals(self, session_id, messages):
+        by_id = {message['id']: message for message in messages}
+        if not by_id:
+            return
+        placeholders = ','.join('?' for _ in by_id)
+        rows = self.store.db.execute(f'''
+            SELECT coalesce(t.assistant_message_id,t.user_message_id) AS target,
+                   a.id,a.kind,a.summary,a.status,a.expires_at
+            FROM chat_turns t JOIN chat_turn_approvals link ON link.turn_id=t.id
+            JOIN approvals a ON a.id=link.approval_id
+            WHERE t.session_id=? AND coalesce(t.assistant_message_id,t.user_message_id) IN ({placeholders})
+            ORDER BY link.rowid''', (session_id, *by_id))
+        now = now_ms()
+        for row in rows:
+            status = row['status']
+            if status in ('pending', 'approved') and row['expires_at'] <= now:
+                status = 'expired'
+            by_id[row['target']].setdefault('approvals', []).append(
+                dict(id=row['id'], kind=row['kind'], summary=row['summary'], status=status))
+
     def __init__(self, store, sessions):
         self.store = store
         self.db = store.db

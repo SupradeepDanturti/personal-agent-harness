@@ -650,7 +650,7 @@ class Runtime:
             if action == 'tabs': return await self.sheets.tabs(text(args.get('id')), args.get('offset', 0))
             if action == 'read': return await self.sheets.read(text(args.get('id')), args.get('range'))
             raise ValueError('Unknown spreadsheet read action')
-        if operation == 'propose_action': return await self.propose_action(text(args.get('kind')), args.get('payload'), text(args.get('summary')), task_id)
+        if operation == 'propose_action': return await self.propose_action(text(args.get('kind')), args.get('payload'), text(args.get('summary')), task_id, chat_turn_id=run_receipt.get('chatTurnId'))
         if operation == 'delegate':
             if not task and run_receipt.get('chatTurnId'):
                 return self.create_workflow(dict(prompt=text(args.get('prompt')), modelId=args['modelId'],
@@ -663,7 +663,7 @@ class Runtime:
         if operation == 'schedule_cron': return self.create_schedule(args)
         raise ValueError('Unknown capability')
 
-    async def propose_action(self, kind, payload, summary, task_id=None):
+    async def propose_action(self, kind, payload, summary, task_id=None, *, chat_turn_id=None):
         if kind not in WRITES or not isinstance(payload, dict): raise ValueError('Unsupported action payload')
         if len(dump(payload)) > 16000: raise ValueError('Action is too large')
         if kind in ('gmail.send', 'calendar.create'):
@@ -677,7 +677,7 @@ class Runtime:
             if not tab: raise ValueError('Browser tab missing')
             if payload.get('expectedUrl') and payload['expectedUrl'] != tab['url']: raise ValueError('Browser page changed; inspect it again')
             payload = {**payload, 'expectedUrl': tab['url']}
-        return self.store.propose_approval(task_id, kind, payload, summary or f'Review {kind}')
+        return self.store.propose_approval(task_id, kind, payload, summary or f'Review {kind}', chat_turn_id=chat_turn_id)
 
     def resume_task(self, task_id):
         if not task_id: return

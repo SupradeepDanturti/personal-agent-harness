@@ -11,7 +11,7 @@ import { ComposerAttachments, useChatAttachments } from "./ComposerAttachments";
 import { MessageReactions } from "./MessageReactions";
 import { Dictation } from "./Dictation";
 import { ModelAccounts } from "./ModelAccounts";
-import { ChatApprovals } from "../approvals/ChatApprovals";
+import { ApprovalReceipt, ChatApprovals } from "../approvals/ChatApprovals";
 import { ChatActions, Commands } from "./Commands";
 import { OpenReport, ResearchReport } from "../workflows/ResearchReport";
 
@@ -603,6 +603,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                         },
                       }} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
                   </div>
+                  {list(message, "approvals").map(item => <ApprovalReceipt key={txt(item.id)} api={api} item={item} />)}
                   {Boolean(message.research) && <ResearchReport api={api} research={obj(message.research)} />}
                   {list(turn, "attachments").length > 0 && <ul className="message-attachments" aria-label="Message attachments">{list(turn, "attachments").map((attachment) => <li key={txt(attachment.id)}>{attachment.unavailable ? "Attachment no longer available" : `${txt(attachment.name)} (${Number(attachment.size)} bytes)`}</li>)}</ul>}
                   {turn.status === "running" && <div className="message-turn-status">In progress</div>}
@@ -640,7 +641,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
           </div>
         </div>
         <div className="composer-dock">
-          <ChatApprovals api={api} />
+          <ChatApprovals api={api} onChange={refresh} />
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
             {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>

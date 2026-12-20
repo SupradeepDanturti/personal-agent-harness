@@ -20,7 +20,17 @@ class WorkspaceUIAcceptance(unittest.TestCase):
             config = Config(root=root, data_dir=root / ".assistant", port=0, token=TOKEN,
                             encryption_secret=TOKEN, api_key="synthetic-model-no-network",
                             frontend_dir=ROOT / "frontend/dist")
-            with serve(config) as origin, sync_playwright() as playwright, httpx.Client(
+            async def runner(config, prompt, context, caps):
+                for name in prompt.split():
+                    await caps.operate('propose_action', json.dumps(dict(kind='skill.save', summary='Save '+name,
+                                       payload=dict(name=name, content='# '+name))))
+                return "Awaiting approval"
+
+            def factory(config, store):
+                store.set_setting('nightlyDreamEnabled', False)
+                return Runtime(config, store=store, runner=runner)
+
+            with serve(config, factory) as origin, sync_playwright() as playwright, httpx.Client(
                     base_url=origin + '/api/', headers={'Authorization': 'Bearer '+TOKEN}, trust_env=False) as api:
                 browser = playwright.chromium.launch()
                 try:
@@ -31,13 +41,10 @@ class WorkspaceUIAcceptance(unittest.TestCase):
                     page.get_by_role('button', name='Connect workspace').click()
                     composer = page.get_by_label('Message your assistant')
                     composer.fill('Unsent follow-up')
-                    def propose(name):
-                        response = api.post('actions', json=dict(kind='skill.save', summary='Save '+name,
-                                            payload=dict(name=name, content='# '+name)))
-                        response.raise_for_status()
-                        return response.json()
-                    first = propose('example')
-                    second = propose('other')
+                    def propose(names):
+                        api.post('chat', json=dict(message=names, requestId=names.split()[0])).raise_for_status()
+                        return api.get('approvals').json()['approvals'][::-1]
+                    first, second = propose('example other')
                     card = page.get_by_role('region', name='Workspace approval')
                     expect(card).to_contain_text('Save example', timeout=12000)
                     expect(composer).to_be_focused()
@@ -61,11 +68,32 @@ class WorkspaceUIAcceptance(unittest.TestCase):
                     expect(card.get_by_role('status')).to_have_text('Action rejected')
                     card.get_by_role('button', name='Done').click()
                     expect(composer).to_have_value('Unsent follow-up')
-                    stale = propose('stale')
+                    reply = page.locator('.assistant-message').filter(has_text='Save example')
+                    expect(reply).to_contain_text('Completed · Save example')
+                    expect(reply).to_contain_text('Rejected · Save other')
+                    page.reload()
+                    expect(reply).to_contain_text('Awaiting approval')
+                    expect(reply).to_contain_text('Completed · Save example')
+                    expect(reply).to_contain_text('Rejected · Save other')
+                    rejected = reply.locator('details').filter(has_text='Save other')
+                    rejected.locator('summary').click()
+                    expect(rejected.locator('pre')).to_contain_text(second['id'])
+                    expect(rejected.get_by_role('button')).to_have_count(0)
+                    stale = propose('stale')[-1]
                     expect(card).to_contain_text('Save stale', timeout=12000)
                     api.post('approvals/'+stale['id']+'/decision', json=dict(decision='rejected', expectedDigest=stale['digest'])).raise_for_status()
                     expect(card).to_have_count(0, timeout=12000)
+                    expect(page.locator('.assistant-message').last).to_contain_text('Rejected · Save stale')
+                    expect(reply).not_to_contain_text('Save stale')
                     self.assertEqual(page.url, origin+'/')
+                    page.set_viewport_size({'width': 1440, 'height': 900})
+                    page.get_by_role('button', name='New chat', exact=True).click()
+                    selector = page.get_by_label('Choose chat')
+                    expect(selector).not_to_have_value('legacy')
+                    expect(page.locator('.approval-receipt')).to_have_count(0)
+                    selector.select_option('legacy')
+                    expect(reply).to_contain_text('Rejected · Save other')
+                    expect(card).to_have_count(0)
                 finally:
                     browser.close()
 
