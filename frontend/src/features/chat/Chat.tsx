@@ -74,6 +74,27 @@ function readTurns(data: Item) {
     .map((turn) => [turn.id, turn])).values());
 }
 
+function selectedReply(button: HTMLButtonElement) {
+  const body = button.closest(".message-body")?.querySelector(".message-bubble > :is(p, .chat-markdown)");
+  const selection = window.getSelection();
+  if (!body || !selection || selection.rangeCount !== 1 || selection.isCollapsed ||
+      !body.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+  const excerpt = selection.toString().trim();
+  selection.removeAllRanges();
+  return Array.from(excerpt).slice(0, 1800).join("") || undefined;
+}
+
+function readReply(value?: string): { id?: string; excerpt?: string } {
+  if (!value?.startsWith("{")) return { id: value };
+  try {
+    const { id, excerpt } = JSON.parse(value);
+    if (typeof id === "string" && typeof excerpt === "string") return { id, excerpt };
+  } catch {
+    return {};
+  }
+  return {};
+}
+
 function replyQuotes(messages: Item[], messageTurns: Map<unknown, Item>) {
   const sources = new Map<unknown, Item[]>();
   let mostRecentUser: unknown;
@@ -139,6 +160,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
   const [error, setError] = useState("");
   const draft = useDraft(`chat:${selected}`);
   const replyDraft = useDraft(`chat-reply:${selected}`);
+  const reply = readReply(replyDraft.value);
   const [replyTarget, setReplyTarget] = useState<Item | null>(null);
   const [finding, setFinding] = useState(false);
   const [messageQuery, setMessageQuery] = useState("");
@@ -336,9 +358,9 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
 
   useEffect(() => {
     let stale = false;
-    if (!replyDraft.value) setReplyTarget(null);
-    if (replyDraft.value && selected) {
-      api(`/chat-sessions/${encodeURIComponent(selected)}/messages/${encodeURIComponent(replyDraft.value)}`)
+    if (!reply.id) setReplyTarget(null);
+    if (reply.id && selected) {
+      api(`/chat-sessions/${encodeURIComponent(selected)}/messages/${encodeURIComponent(reply.id)}`)
         .then((target) => { if (!stale) setReplyTarget(target); })
         .catch((cause: unknown) => {
           if (stale) return;
@@ -347,7 +369,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
         });
     }
     return () => { stale = true; };
-  }, [api, selected, replyDraft.value, refreshMessages, messagePage]);
+  }, [api, selected, reply.id, refreshMessages, messagePage]);
 
   useEffect(() => { setMessagePage(emptyMessagePage); }, [messageId]);
 
@@ -412,7 +434,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
   };
   const send = () => {
     const message = input.trim() || (attachments.ids.length ? "Please review the attached files." : "");
-    if (modelUnavailable || !message || !attachments.ready || !selected || readOnly || unresolvedTarget || (replyDraft.value && replyTarget?.id !== replyDraft.value)) return;
+    if (modelUnavailable || !message || !attachments.ready || !selected || readOnly || unresolvedTarget || (reply.id && replyTarget?.id !== reply.id)) return;
     void run(async (valid) => {
       composerFocus.current = { sessionId: selected, origin: document.activeElement };
       const requestId = requestDraft.value ?? crypto.randomUUID();
@@ -421,7 +443,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
       requestModelDraft.write(requestModelId);
       let accepted: Item;
       try {
-        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, modelId: requestModelId, attachmentIds: attachments.ids, ...(replyDraft.value ? { replyToMessageId: replyDraft.value } : {}) });
+        accepted = await api("/chat-turns", { message, sessionId: selected, requestId, modelId: requestModelId, attachmentIds: attachments.ids, ...(reply.id ? { replyToMessageId: reply.id, replyExcerpt: reply.excerpt } : {}) });
         if (accepted.id !== requestId || accepted.sessionId !== selected) throw new Error("Unexpected reply from the workspace.");
       } catch (error) {
         if (!valid()) return;
@@ -623,7 +645,14 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
                       <div>{reported ? "Gateway reported " + reported : "Response model unavailable"}</div>
                     </details>}
                   <div className="chat-message-actions" role="group" aria-label="Message actions">
-                    {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => { replyDraft.write(txt(message.id)); requestDraft.write(); composer.current?.focus(); }}><Icon name="reply" size={15}/>Reply</button>}
+                    {!readOnly && <button type="button" aria-label={`Reply to ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onMouseDown={event => event.preventDefault()}
+                      onClick={event => {
+                        const excerpt = selectedReply(event.currentTarget);
+                        const id = txt(message.id);
+                        replyDraft.write(excerpt ? JSON.stringify({ id, excerpt }) : id);
+                        requestDraft.write();
+                        composer.current?.focus();
+                      }}><Icon name="reply" size={15}/>Reply</button>}
                     <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}><Icon name="copy" size={15}/>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
                     {message.id ? <MessageReactions api={api} sessionId={selected} message={message} readOnly={readOnly} onChange={(reactions) => {
                       setMessagePage((previous) => ({ ...previous, messages: previous.messages.map((item) =>
@@ -644,7 +673,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
         <div className="composer-dock">
           <ChatApprovals api={api} onChange={refresh} />
           <form className="composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
-            {replyDraft.value && <div className="composer-reply" role="status"><span>{replyTarget?.id === replyDraft.value ? `Replying to ${txt(replyTarget.role)}: ${txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
+            {reply.id && <div className="composer-reply" role="status"><span>{replyTarget?.id === reply.id ? `Replying to ${txt(replyTarget.role)}: ${reply.excerpt ? reply.excerpt.slice(0, 160) + (reply.excerpt.length > 160 ? "…" : "") : txt(replyTarget.content).slice(0, 160)}` : "Checking reply target…"}</span><button type="button" onClick={() => { replyDraft.write(); requestDraft.write(); composer.current?.focus(); }}>Dismiss quote</button></div>}
             <label htmlFor="message" className="visually-hidden">Message your assistant</label>
             <textarea id="message" ref={composer} value={input} onChange={(event) => editDraft(event.target.value)} disabled={disabled || !selected || readOnly || unresolvedTarget} rows={2} maxLength={12000} placeholder={readOnly ? "Restore this chat to continue." : "Ask anything, or describe a task…"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
             <div className="composer-footer">
@@ -674,7 +703,7 @@ export function Chat({ api, sessionId, messageId, onSelect }: {
               <Dictation key={selected} composer={composer} edit={editDraft} disabled={disabled || !selected || readOnly || unresolvedTarget} />
               {(input || attachments.ids.length > 0) && <button type="button" aria-label="Discard draft" title="Discard draft" className="composer-tool" disabled={disabled || attachments.busy} onClick={() => { editDraft(); replyDraft.write(); void Promise.all(attachments.ids.map((id) => api(`/chat-sessions/${encodeURIComponent(selected)}/attachments/${encodeURIComponent(id)}`, undefined, "DELETE").catch(() => {}))); attachments.clear(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>}
               {runningTurn && <button type="button" aria-label="Cancel reply" title="Cancel reply" className="composer-tool" disabled={disabled} onClick={() => cancelTurn(runningTurn)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button>}
-              <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={modelUnavailable || disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(replyDraft.value && replyTarget?.id !== replyDraft.value)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+              <button type="button" aria-label="Send message" title="Send message" className="composer-tool composer-send" disabled={modelUnavailable || disabled || (!input.trim() && !attachments.ids.length) || !attachments.ready || !selected || readOnly || unresolvedTarget || Boolean(reply.id && replyTarget?.id !== reply.id)} onClick={send}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
           </form>
           <dialog ref={modelSetup} className="model-setup" aria-label="Connect models" onClose={() => setModelSetupOpen(false)}>

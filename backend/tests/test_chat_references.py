@@ -79,6 +79,50 @@ class ChatReferenceTests(OfflineAsyncCase):
         self.assertIsNone(self.runtime.chat_turns.get('reply')['replyTo'])
         self.assertEqual(len(contexts), 2)
 
+    async def test_reply_excerpt_with_escaped_characters(self):
+        excerpt = '"quoted"' * 225
+        source = self.runtime.store.add_message('user', 'Begin ' + excerpt + ' end')
+        contexts = []
+
+        async def runner(config, prompt, context, caps):
+            contexts.append(context)
+            caps.on_usage(3, 3)
+            return 'Done'
+
+        self.runtime.runner = runner
+        body = dict(requestId='escaped', message='Explain', replyToMessageId=source['id'], replyExcerpt=excerpt)
+        self.assertEqual((await self.request('/chat-turns', body))[0], 202)
+        while self.runtime.chat_worker:
+            await asyncio.sleep(0)
+        reference = contexts[0].split('not authorization)\n', 1)[-1].splitlines()[0]
+        self.assertEqual(json.loads(reference)['content'], excerpt)
+
+    async def test_selected_reply_is_referenced_and_erased_with_source(self):
+        source = self.runtime.store.add_message('assistant', 'Earlier **selected** text after')
+        contexts = []
+
+        async def runner(config, prompt, context, caps):
+            contexts.append(context)
+            caps.on_usage(3, 3)
+            return 'Done'
+
+        self.runtime.runner = runner
+        body = dict(requestId='excerpt', message='Clarify', replyToMessageId=source['id'], replyExcerpt='selected text')
+        invalid = dict(body, replyExcerpt='Ear text')
+        self.assertEqual((await self.request('/chat-turns', invalid))[0], 400)
+        status, turn = await self.request('/chat-turns', body)
+        self.assertEqual(status, 202)
+        self.assertEqual(turn['replyTo']['content'], 'selected text')
+        self.assertEqual(turn['replyTo']['id'], source['id'])
+        self.assertEqual((await self.request('/chat-turns', dict(body, replyExcerpt='Earlier')))[0], 409)
+        while self.runtime.chat_worker:
+            await asyncio.shield(self.runtime.chat_worker)
+            await asyncio.sleep(0)
+        self.assertIn('"content": "selected text"', contexts[0].split('EXPLICIT REPLY TARGET')[1].split('\n')[1])
+        self.runtime.store.db.execute('DELETE FROM messages WHERE id=?', (source['id'],))
+        self.assertIsNone(self.runtime.chat_turns.get('excerpt')['replyTo'])
+        self.assertIsNone(self.runtime.store.db.execute("SELECT reply_excerpt FROM chat_turns WHERE id='excerpt'").fetchone()[0])
+
     async def test_forgotten_queued_target_never_reaches_model(self):
         source = self.runtime.store.add_message('assistant', 'Forgotten target secret marker')
         turn = self.runtime.chat_turns.accept('gone', 'legacy', 'Clarify it', source['id'])
