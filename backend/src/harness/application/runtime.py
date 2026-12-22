@@ -88,6 +88,7 @@ class Runtime:
         self.chat_busy = False
         self.chat_worker = None
         self.chat_waiters = {}
+        self.dashboards = {}
         self.stopping = False
         self.ticking = False
         self.privacy_epoch = 0
@@ -212,7 +213,16 @@ class Runtime:
             if not existing and model_id not in getattr(self, 'discovered_model_ids', set()):
                 raise ValueError('Unknown or unavailable LiteLLM model ID; refresh the model list')
         request_id = body.get('requestId', str(uuid4()))
+        dashboard = body.get('dashboardKey')
+        if dashboard is not None:
+            if not isinstance(dashboard, str) or len(dashboard) != 64 or not dashboard.isascii():
+                raise ValueError('Invalid dashboard session')
+            if isinstance(request_id, str) and self.chat_turns.get(request_id):
+                dashboard = None
         turn = self.chat_turns.accept(request_id, body.get('sessionId', 'legacy'), message, body.get('replyToMessageId'), body.get('attachmentIds'), model_id, body.get('replyExcerpt'))
+        if dashboard:
+            from harness.integrations.dashboard import Dashboard
+            self.dashboards[request_id] = Dashboard(dashboard.encode())
         if turn['status'] not in ACTIVE_TURN_STATES:
             return turn, None
         waiter = self.chat_waiters.get(request_id)
@@ -233,6 +243,7 @@ class Runtime:
         self.chat_worker.add_done_callback(lambda _: self.finish_chat_worker(turn['id']))
 
     def resolve_chat_waiter(self, identifier):
+        self.dashboards.pop(identifier, None)
         waiter = self.chat_waiters.pop(identifier, None)
         if waiter and not waiter.done():
             waiter.set_result(None)
@@ -258,6 +269,8 @@ class Runtime:
 
     async def claim_followup(self, turn, message):
         candidate = self.chat_turns.next_queued()
+        if turn['id'] in self.dashboards or (candidate and candidate['id'] in self.dashboards):
+            return None
         if not candidate or candidate['sessionId'] != turn['sessionId'] or candidate['modelId'] != turn['modelId']:
             return None
         if any(item['replyToMessageId'] or item['attachmentIds'] for item in (turn, candidate)):
@@ -532,7 +545,15 @@ class Runtime:
         def on_evidence(urls):
             ensure_active()
             self.store.append_event('source.observed', {'urls': urls, 'observedAt': now_ms(), **receipt}, task['id'] if task else None)
+        async def dashboard_action(name, arguments):
+            ensure_active()
+            dashboard = self.dashboards[chat_turn_id]
+            if name in ('system_status', 'list_apps', 'list_ambient_scenes'):
+                return await dashboard.call(name, arguments)
+            return await mutate(name, arguments, lambda: dashboard.call(name, arguments))
+
         capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
+            dashboard=dashboard_action if chat_turn_id in self.dashboards and not read_only and not no_tools else None,
             read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence,
             react_to_message=react_to_message if chat_turn_id and not read_only and not no_tools
             and not title_scope['leaderId'] and not self.chat_turns.follower(chat_turn_id) else None)

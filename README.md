@@ -1,5 +1,7 @@
 # Personal Assistant Harness
 
+For dashboard integrations, install the [Python client](client/README.md) from the same revision as the server.
+
 Open [the interactive project guide](docs/project-guide.html) in a browser for
 the architecture explorer, capability filters, workflow simulator, setup commands
 and full embedded documentation. It works offline and makes no API calls.

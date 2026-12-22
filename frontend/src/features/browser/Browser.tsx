@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../components/controls";
 import { TextInput } from "../../components/controls";
-import { type Api, type Item } from "../../api/client";
+import { apiBase, authHeaders, type Api, type Item } from "../../api/client";
 import { txt, obj, pretty, list } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
@@ -86,8 +86,8 @@ export function Browser({
   const screenshot = () =>
     void action.run(async () => {
       const response = await fetch(
-        `/api/browser/screenshot?tabId=${encodeURIComponent(tabId)}`,
-        { headers: { Authorization: `Bearer ${token}` } },
+        `${apiBase}/browser/screenshot?tabId=${encodeURIComponent(tabId)}`,
+        { headers: authHeaders(token) },
       );
       if (!response.ok) {
         const data = obj(await response.json().catch(() => ({})));

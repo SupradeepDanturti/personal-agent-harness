@@ -22,7 +22,7 @@ export function useJobModel(api: Api) {
       </option>)}
     </select>
     {error && <span role="alert">{error}</span>}
-    {!loading && blocked && <a href="/#/chat?connect=models">Connect models</a>}
+    {!loading && blocked && <a href="#/chat?connect=models">Connect models</a>}
   </label>;
   return { modelId, picker, blocked };
 }
