@@ -34,7 +34,7 @@ jobs:
         working-directory: .
         run: |
           uv sync --all-packages --locked
-          uv run --locked --project backend python -m unittest scripts.test_check_comments
+          uv run --locked --project backend python -m unittest scripts.test_check_comments scripts.test_init_docker_env
           uv run --locked --project backend python scripts/check_comments.py
           uv run --locked --project backend python -m unittest discover -s client
       - run: npm run check

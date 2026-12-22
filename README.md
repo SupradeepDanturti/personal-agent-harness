@@ -1,5 +1,29 @@
 # Personal Assistant Harness
 
+## Quick start with Make
+
+For a new local workspace, install Git, Python 3, GNU Make and Docker with Linux containers and Compose 2.24.4 or later. On Windows you can install Make with `winget install -e --id ezwinports.make` and reopen PowerShell. Start Docker, then run these commands from the folder where you keep your projects.
+
+```sh
+git clone https://github.com/SupradeepDanturti/personal-agent-harness.git
+cd personal-agent-harness
+make setup
+```
+
+Open [the workspace](http://127.0.0.1:8788), enter the `HARNESS_TOKEN` from the new `.docker.env` file, then choose **Connect models** to sign in with ChatGPT or OpenCode. Keep that file private. Setup generates separate access and encryption keys on first use and preserves existing files.
+
+| Command | What it does |
+| --- | --- |
+| `make install` | Prepare credentials and build both images without starting them |
+| `make start` / `make stop` | Start or stop the app and model service while keeping data |
+| `make restart` | Reload configuration changes |
+| `make status` / `make logs` | Check service health or inspect recent logs |
+| `make setup` | Build and start the workspace, including after pulling updates |
+
+Make uses the Compose project `personal-harness-jarvis` with its own named volumes. Existing Docker installations keep their original data and ports. If you already have a workspace on 8788, keep using its original startup commands and link [Jarvis Parallax](https://github.com/SupradeepDanturti/jarvis-parallax) directly. For Docker installed only in WSL, run Make inside that Linux environment or supply `DOCKER="wsl.exe -d Ubuntu-24.04 -- docker"` on Windows with the appropriate distribution name.
+
+## Project overview
+
 For dashboard integrations, install the [Python client](client/README.md) from the same revision as the server.
 
 Open [the interactive project guide](docs/project-guide.html) in a browser for
