@@ -15,6 +15,7 @@ class AgentCapabilities:
     on_evidence: Callable[[list[str]], Any] | None = None
     react_to_message: Callable[[str], Any] | None = None
     research_stage: str | None = None
+    dashboard: Callable | None = None
 
     @property
     def timeout(self):

@@ -200,6 +200,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 if not runtime.store.get_workflow(id_): raise ValueError('Workflow not found')
                 return JSONResponse(runtime.cancel_task(id_))
             if re.fullmatch(r'/workflows/[^/]+/retry', route): return JSONResponse(runtime.retry_workflow(id_), 202)
+            if re.fullmatch(r'/chat-turns/[^/]+/dashboard', route):
+                dashboard = runtime.dashboards.get(id_)
+                return JSONResponse(await dashboard.poll(body) if dashboard else {'closed': True})
             if route in ('/chat', '/chat-turns'):
                 await runtime.validate_chat_model(body)
                 turn, worker = runtime.submit_chat(body)

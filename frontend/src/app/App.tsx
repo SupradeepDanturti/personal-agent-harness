@@ -3,7 +3,7 @@ import { Theme } from "@astryxdesign/core/theme";
 import { Button } from "../components/controls";
 import { TextInput } from "../components/controls";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
-import { ApiError, createApi, type Item } from "../api/client";
+import { ApiError, createApi, embedded, type Item } from "../api/client";
 import { txt } from "../lib/format";
 import { session, setSession } from "../lib/session";
 import { createDraftStore, DraftContext } from "../lib/drafts";
@@ -95,7 +95,7 @@ export function App() {
   };
   useEffect(()=>{
     if(bootStarted.current)return;bootStarted.current=true;
-    void verifyConnection(session("harness-token"));
+    void verifyConnection(embedded ? "dashboard" : session("harness-token"));
   },[]);
   const connect=()=>{void verifyConnection(draft.trim());};
   const disconnect=()=>{
@@ -103,6 +103,10 @@ export function App() {
     workspaceDrafts.close();setWorkspaceDrafts(createDraftStore(false));
     setToken("");setRuntime({});setConnectionError("");
   };
+  if(embedded&&!token)return <main className="login-shell">
+    <p role="status">{connecting ? "Opening workspace…" : connectionError || "Workspace disconnected."}</p>
+    {!connecting&&<button onClick={()=>void verifyConnection("dashboard")}>Reconnect</button>}
+  </main>;
   return <Theme theme={neutralTheme} mode={mode}>
     {!token?<main className="login-shell">
       <a className="login-brand" href="#" aria-label="Personal Harness">&#10035; <span>Personal Harness</span></a>

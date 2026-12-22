@@ -49,6 +49,26 @@ class RuntimeTests(OfflineAsyncCase):
             await self.runtime.tick()
             for _ in range(12): await asyncio.sleep(0)
 
+    async def test_dashboard_turn_scopes_tools_and_receipts(self):
+        async def runner(config, prompt, context, caps):
+            result = await caps.dashboard('system_status', {})
+            return str(result['cpuPercent'])
+
+        self.runtime.runner = runner
+        key = 'z' * 64
+        status, turn = await self.request('/chat-turns', {'message': 'Read CPU usage', 'dashboardKey': key})
+        self.assertEqual(status, 202)
+        path = f"/chat-turns/{turn['id']}/dashboard"
+        self.assertNotIn(key, str(turn))
+        self.assertEqual((await self.request(path, {'key': 'wrong'}))[0], 400)
+        _, pending = await self.request(path, {'key': key})
+        self.assertEqual(pending['call']['name'], 'system_status')
+        await self.request(path, {'key': key, 'id': pending['call']['id'], 'result': {'cpuPercent': 33}})
+        self.assertEqual((await self.request(path, {'key': key}))[1], {'closed': True})
+        _, completed = await self.request('/chat-turns/' + turn['id'])
+        self.assertEqual(completed['status'], 'succeeded')
+        self.assertEqual(self.runtime.chat_turns.message_content(completed['assistantMessageId']), '33')
+
     async def test_chat_reservation_boundary(self):
         self.config.daily_token_limit = 1009
         await self.request('/chat', dict(requestId='first-run', message='First'))

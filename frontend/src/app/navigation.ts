@@ -27,7 +27,8 @@ export function workspaceUrl(view: View, id?: string, kind?: string) {
   const parameters = new URLSearchParams();
   if (id) parameters.set("id", id);
   if (kind) parameters.set("kind", kind);
-  return view === "Chat" && !parameters.size ? "/" : `/#/${view.toLowerCase()}${parameters.size ? `?${parameters}` : ""}`;
+  const root = typeof window === "undefined" ? "/" : window.location.pathname;
+  return view === "Chat" && !parameters.size ? root : `${root}#/${view.toLowerCase()}${parameters.size ? `?${parameters}` : ""}`;
 }
 
 export function readDestination(): Destination {

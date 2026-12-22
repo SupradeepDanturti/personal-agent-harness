@@ -1,3 +1,7 @@
+export const embedded = typeof document !== "undefined" && document.querySelector('meta[name="harness-host"]')?.getAttribute("content") === "dashboard";
+export const apiBase = embedded ? "./api" : "/api";
+export const authHeaders = (token: string): Record<string, string> => embedded ? {"X-Harness-Client": "dashboard"} : {Authorization: `Bearer ${token}`};
+
 export type Item = Record<string, unknown>;
 export type Api = (
   path: string,
@@ -14,10 +18,10 @@ export class ApiError extends Error {
 
 export function createApi(token: string, onUnauthorized?: () => void): Api {
   return async (path, body, method = body === undefined ? "GET" : "POST") => {
-    const response = await fetch(`/api${path}`, {
+    const response = await fetch(`${apiBase}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...authHeaders(token),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
