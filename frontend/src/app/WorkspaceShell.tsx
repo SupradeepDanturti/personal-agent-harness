@@ -12,8 +12,8 @@ const primary: {view:View;icon:string}[] = [
   {view:"Library",icon:"folder"},{view:"Goals",icon:"goals"},{view:"Tasks",icon:"tasks"},{view:"Workflows",icon:"workflows"},
   {view:"Activity",icon:"activity"},{view:"Connections",icon:"connections"},
 ];
-const secondary: View[] = ["Feed","Ideas","Inbox","Approvals","Schedules","Browser","Files","People","Repairs","Evidence"];
-const pageIcons: Partial<Record<View,string>> = {Library:"folder",Feed:"inbox",Ideas:"sparkles",Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
+const secondary: View[] = ["Playbooks","Feed","Ideas","Inbox","Approvals","Schedules","Browser","Files","People","Repairs","Evidence"];
+const pageIcons: Partial<Record<View,string>> = {Playbooks:"sparkles",Library:"folder",Feed:"inbox",Ideas:"sparkles",Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
 
 export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,onDisconnect,children}: {
   api:Api;runtime:Item;view:View;onNavigate:Navigate;mode:"light"|"dark";

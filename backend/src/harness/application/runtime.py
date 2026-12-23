@@ -30,6 +30,8 @@ from harness.persistence.message_reactions import MessageReactions
 from harness.agents.workflows import research_workflow, workflow_task_id
 from harness.agents.research import ChatResearch, grounded_links, render_report, report_path, requests_research
 from harness.agents.templates import WorkflowTemplates
+from harness.agents.playbooks import PlaybookCatalog
+from harness.domain.plans import PlanManager
 from harness.knowledge.sessions import ChatSessions
 from harness.knowledge.context_imports import ContextImports
 from harness.knowledge.documents import MemoryDocuments
@@ -75,6 +77,8 @@ class Runtime:
         self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
         self.templates = WorkflowTemplates(self.store)
+        self.playbooks = PlaybookCatalog()
+        self.plans = PlanManager(self.store, self.config)
         self.history_index = HistoryIndex(self.store)
         self.recall = RecallIndex(self.store)
         self.people = PeopleGraph(self.store)
@@ -601,8 +605,20 @@ class Runtime:
         if not text(body.get('prompt')).strip(): raise ValueError('Schedule prompt required')
         schedule = self.store.save_schedule(dict(modelId=body.get('modelId',self.default_model), prompt=body['prompt'], runAt=run_at, timezone=timezone, cron=cron,
             intervalSeconds=body.get('intervalSeconds'), kind='dream' if body.get('kind') == 'dream' else 'task'))
-        self.store.set_setting(f"deliveryPolicy:{schedule['id']}", 'changes' if body.get('deliveryPolicy') == 'changes' else 'every')
+        self.store.set_setting(f"deliveryPolicy:{schedule['id']}", 'changes' if body.get('deliveryPolicy') in ('changes', 'changes_only') else 'every')
         return schedule
+
+    async def launch_playbook(self, playbook_id, body=None):
+        payload = dict(body) if isinstance(body, dict) else body
+        if isinstance(payload, dict):
+            raw_model = payload.get('modelId') if payload.get('modelId') is not None else payload.get('model')
+            model_id = self.default_model if raw_model is None else raw_model
+            if not isinstance(model_id, str) or not model_id.strip():
+                raise ValueError('Invalid model ID')
+            if model_id != self.config.model:
+                await self.validate_model(model_id)
+            payload = {**payload, 'modelId': model_id}
+        return self.playbooks.launch(self, playbook_id, payload)
 
     async def operate(self, operation, args, task=None, read_only=False, *, run_receipt=None):
         if operation=='memory_documents' and args.get('action') not in ('list','read') and read_only:

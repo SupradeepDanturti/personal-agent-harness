@@ -13,6 +13,7 @@ import { Chat } from "../features/chat/Chat";
 import { Memory } from "../features/memory/Memory";
 import { Library } from "../features/library/Library";
 import { Goals } from "../features/goals/Goals";
+import { Playbooks } from "../features/playbooks/Playbooks";
 import { Schedules } from "../features/schedules/Schedules";
 import { Workflows } from "../features/workflows/Workflows";
 import { Tasks } from "../features/tasks/Tasks";
@@ -134,6 +135,7 @@ export function App() {
       }}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
         {view==="Goals"&&<Goals api={api} navigate={setView}/>}
+        {view==="Playbooks"&&<Playbooks api={api} navigate={setView}/>}
         {view==="Library"&&<Library api={api} navigate={setView} selectedId={id}/>}
         {view==="Feed"&&<Discovery api={api} kind="update" navigate={setView}/>}
         {view==="Ideas"&&<Discovery api={api} kind="idea" navigate={setView}/>}
