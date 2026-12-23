@@ -1,15 +1,17 @@
 name = "personal-agent-harness-cloud"
 main = "src/index.ts"
-compatibility_date = "2025-04-01"
+compatibility_date = "2026-12-23"
 
 [[durable_objects.bindings]]
 name = "WORKSPACES"
 class_name = "WorkspaceDurableObject"
 
-[[r2_buckets]]
-binding = "ARTIFACTS"
-bucket_name = "personal-agent-harness-artifacts"
-
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WorkspaceDurableObject"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true

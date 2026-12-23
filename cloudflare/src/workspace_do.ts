@@ -36,6 +36,21 @@ function randomToken(prefix: string): string {
   return `${prefix}_${hex}`;
 }
 
+const MAX_INLINE_ARTIFACT_BYTES = 512 * 1024;
+
+function decodedBase64ByteLength(value: string): number {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return 0;
+  }
+  const normalized = trimmed.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) || normalized.length % 4 !== 0) {
+    throw new Error("Invalid artifact dataBase64");
+  }
+  const padding = normalized.endsWith("==") ? 2 : normalized.endsWith("=") ? 1 : 0;
+  return (normalized.length * 3) / 4 - padding;
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -224,6 +239,13 @@ export class WorkspaceDurableObject {
         "issued_at TEXT NOT NULL," +
         "expires_at TEXT," +
         "token_digest TEXT NOT NULL," +
+        "updated_at TEXT NOT NULL" +
+      ")",
+    );
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS artifact_blobs (" +
+        "artifact_id TEXT PRIMARY KEY," +
+        "data_base64 TEXT NOT NULL," +
         "updated_at TEXT NOT NULL" +
       ")",
     );
@@ -788,6 +810,7 @@ export class WorkspaceDurableObject {
     checksum: string;
     contentType?: string;
     byteSize: number;
+    dataBase64?: string;
     nowIso?: string;
   }): ArtifactRecord {
     const now = isoUtc(nowUtc(input.nowIso));
@@ -796,6 +819,21 @@ export class WorkspaceDurableObject {
       input.contentType && input.contentType.trim().length > 0
         ? input.contentType.trim()
         : "application/octet-stream";
+    let inlineData: string | null = null;
+    let resolvedByteSize = Math.max(0, Math.floor(input.byteSize));
+    if (typeof input.dataBase64 === "string" && input.dataBase64.length > 0) {
+      const normalized = input.dataBase64.replace(/\s+/g, "");
+      const decodedBytes = decodedBase64ByteLength(normalized);
+      if (decodedBytes > MAX_INLINE_ARTIFACT_BYTES) {
+        throw new Error("Inline artifact exceeds 512 KiB limit");
+      }
+      if (!this.env?.ARTIFACTS) {
+        inlineData = normalized;
+        if (resolvedByteSize === 0) {
+          resolvedByteSize = decodedBytes;
+        }
+      }
+    }
     this.sql.exec(
       "INSERT INTO artifacts (" +
         "id, object_key, checksum, content_type, byte_size, privacy_revision, state, created_at, updated_at" +
@@ -812,11 +850,22 @@ export class WorkspaceDurableObject {
       input.objectKey,
       input.checksum,
       contentType,
-      Math.max(0, Math.floor(input.byteSize)),
+      resolvedByteSize,
       privacyRevision,
       now,
       now,
     );
+    if (inlineData !== null) {
+      this.sql.exec(
+        "INSERT INTO artifact_blobs (artifact_id, data_base64, updated_at) VALUES (?, ?, ?) " +
+          "ON CONFLICT(artifact_id) DO UPDATE SET " +
+          "data_base64 = excluded.data_base64," +
+          "updated_at = excluded.updated_at",
+        input.id,
+        inlineData,
+        now,
+      );
+    }
     const row = this.sql.exec("SELECT * FROM artifacts WHERE id = ?", input.id).toArray()[0];
     return rowToArtifact(row);
   }
@@ -871,6 +920,12 @@ export class WorkspaceDurableObject {
     if (artifact.state !== "published" || artifact.privacyRevision !== this.getPrivacyRevision()) {
       return null;
     }
+    const blobRows = this.sql
+      .exec("SELECT data_base64 FROM artifact_blobs WHERE artifact_id = ?", id)
+      .toArray();
+    if (blobRows.length > 0) {
+      artifact.dataBase64 = String(blobRows[0].data_base64);
+    }
     return artifact;
   }
 
@@ -886,11 +941,14 @@ export class WorkspaceDurableObject {
       );
       const staleRows = this.sql
         .exec(
-          "SELECT object_key FROM artifacts WHERE privacy_revision < ? AND state != 'purged'",
+          "SELECT id, object_key FROM artifacts WHERE privacy_revision < ? AND state != 'purged'",
           nextRevision,
         )
         .toArray();
       const purgedKeys = staleRows.map((row) => String(row.object_key));
+      for (const row of staleRows) {
+        this.sql.exec("DELETE FROM artifact_blobs WHERE artifact_id = ?", String(row.id));
+      }
       this.sql.exec(
         "UPDATE artifacts SET state = 'purged', updated_at = ? WHERE privacy_revision < ? AND state != 'purged'",
         now,
@@ -937,6 +995,34 @@ export class WorkspaceDurableObject {
     );
     const row = this.sql.exec("SELECT * FROM entitlements WHERE id = 1").toArray()[0];
     return rowToEntitlement(row);
+  }
+
+  claimIdempotencyKey(
+    key: string,
+    nowIso?: string,
+    scope = "webhook",
+  ): { claimed: boolean; key: string } {
+    const trimmedKey = key.trim();
+    if (!trimmedKey) {
+      throw new Error("Idempotency key is required");
+    }
+    const createdAt = isoUtc(nowUtc(nowIso));
+    return this.runTx(() => {
+      const existing = this.sql
+        .exec("SELECT key FROM idempotency_keys WHERE key = ?", trimmedKey)
+        .toArray();
+      if (existing.length > 0) {
+        return { claimed: false, key: trimmedKey };
+      }
+      this.sql.exec(
+        "INSERT OR IGNORE INTO idempotency_keys (key, scope, response_json, created_at) VALUES (?, ?, ?, ?)",
+        trimmedKey,
+        scope,
+        "{}",
+        createdAt,
+      );
+      return { claimed: true, key: trimmedKey };
+    });
   }
 
   clearEntitlement(): void {
@@ -1098,6 +1184,16 @@ export class WorkspaceDurableObject {
         return jsonResponse({ ok: true, ...result });
       }
 
+      if (path === "/idempotency/claim" && method === "POST") {
+        const body = (await request.json()) as {
+          key: string;
+          nowIso?: string;
+          scope?: string;
+        };
+        const result = this.claimIdempotencyKey(body.key, body.nowIso, body.scope);
+        return jsonResponse(result);
+      }
+
       if (path === "/artifacts/stage" && method === "POST") {
         const body = (await request.json()) as {
           id: string;
@@ -1105,6 +1201,7 @@ export class WorkspaceDurableObject {
           checksum: string;
           contentType?: string;
           byteSize: number;
+          dataBase64?: string;
           nowIso?: string;
         };
         const artifact = this.stageArtifact(body);

@@ -9,7 +9,7 @@ import {
   verifyHmacSignature,
 } from "../src/entitlements.ts";
 import { WorkspaceDurableObject } from "../src/workspace_do.ts";
-import { createWorker } from "../src/index.ts";
+import { createWorker, deriveWorkspaceId } from "../src/index.ts";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -31,7 +31,71 @@ async function hmacHex(body, secret) {
   return hex;
 }
 
-function makeFakeJwt(payload, header = { alg: "RS256", typ: "JWT" }) {
+async function generateRsaJwtKeypair(kid = "rsa-key-1") {
+  const kp = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const publicJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  return {
+    kid,
+    privateKey: kp.privateKey,
+    publicJwk: { ...publicJwk, kid, alg: "RS256", use: "sig" },
+  };
+}
+
+async function generateEs256JwtKeypair(kid = "ec-key-1") {
+  const kp = await crypto.subtle.generateKey(
+    {
+      name: "ECDSA",
+      namedCurve: "P-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const publicJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  return {
+    kid,
+    privateKey: kp.privateKey,
+    publicJwk: { ...publicJwk, kid, alg: "ES256", use: "sig" },
+  };
+}
+
+async function signJwtRs256(payload, privateKey, kid = "rsa-key-1", headerExtra = {}) {
+  const header = { alg: "RS256", typ: "JWT", kid, ...headerExtra };
+  const h = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(header)));
+  const p = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "RSASSA-PKCS1-v1_5" },
+      privateKey,
+      TEXT_ENCODER.encode(`${h}.${p}`),
+    ),
+  );
+  return `${h}.${p}.${base64UrlEncode(sig)}`;
+}
+
+async function signJwtEs256(payload, privateKey, kid = "ec-key-1") {
+  const header = { alg: "ES256", typ: "JWT", kid };
+  const h = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(header)));
+  const p = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      privateKey,
+      TEXT_ENCODER.encode(`${h}.${p}`),
+    ),
+  );
+  return `${h}.${p}.${base64UrlEncode(sig)}`;
+}
+
+function makeFakeJwt(payload, header = { alg: "RS256", typ: "JWT", kid: "rsa-key-1" }) {
   const h = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(header)));
   const p = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify(payload)));
   return `${h}.${p}.signature`;
@@ -514,12 +578,107 @@ describe("WorkspaceDurableObject authority contracts", () => {
     assert.equal(publishedC.ok, true);
     assert.equal(instance.getArtifact("art_c")?.id, "art_c");
   });
+
+  it("supports R2-free SQLite inline artifact storage fallback and enforces 512 KiB limit", async () => {
+    const { instance, db } = createSqliteDoHarness();
+    const payloadBytes = TEXT_ENCODER.encode("hello free-tier sqlite artifact");
+    const dataBase64 = btoa(String.fromCharCode(...payloadBytes));
+
+    const staged = instance.stageArtifact({
+      id: "art_inline_1",
+      objectKey: "ws-free/art_inline_1",
+      checksum: "sha256:inline1",
+      contentType: "text/plain",
+      byteSize: payloadBytes.byteLength,
+      dataBase64,
+      nowIso: "2026-12-23T12:00:00Z",
+    });
+    assert.equal(staged.state, "staged");
+    assert.equal(instance.getArtifact("art_inline_1"), null);
+
+    const published = instance.publishArtifact({
+      id: "art_inline_1",
+      checksum: "sha256:inline1",
+      expectedPrivacyRevision: 1,
+      nowIso: "2026-12-23T12:01:00Z",
+    });
+    assert.equal(published.ok, true);
+
+    const fetched = instance.getArtifact("art_inline_1");
+    assert.equal(fetched?.state, "published");
+    assert.equal(fetched?.dataBase64, dataBase64);
+
+    const oversized = new Uint8Array(512 * 1024 + 1);
+    let oversizedBase64 = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < oversized.length; i += chunk) {
+      oversizedBase64 += String.fromCharCode(...oversized.subarray(i, i + chunk));
+    }
+    oversizedBase64 = btoa(oversizedBase64);
+    assert.throws(
+      () =>
+        instance.stageArtifact({
+          id: "art_too_big",
+          objectKey: "ws-free/art_too_big",
+          checksum: "sha256:big",
+          byteSize: oversized.byteLength,
+          dataBase64: oversizedBase64,
+          nowIso: "2026-12-23T12:01:30Z",
+        }),
+      /512 KiB/,
+    );
+
+    const purge = await instance.purgePrivacyRevision("2026-12-23T12:02:00Z");
+    assert.equal(purge.privacyRevision, 2);
+    assert.equal(instance.getArtifact("art_inline_1"), null);
+    const remainingBlobs = db.prepare("SELECT COUNT(*) AS count FROM artifact_blobs").get();
+    assert.equal(remainingBlobs.count, 0);
+  });
+
+  it("claims idempotency keys via method and POST /idempotency/claim route", async () => {
+    const { instance } = createSqliteDoHarness();
+    const first = instance.claimIdempotencyKey("evt_1", "2026-12-23T12:00:00Z");
+    assert.deepEqual(first, { claimed: true, key: "evt_1" });
+    const duplicate = instance.claimIdempotencyKey("evt_1", "2026-12-23T12:00:05Z");
+    assert.deepEqual(duplicate, { claimed: false, key: "evt_1" });
+
+    const routeFirst = await instance.fetch(
+      new Request("https://workspace.internal/idempotency/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: "evt_route_1", nowIso: "2026-12-23T12:00:10Z" }),
+      }),
+    );
+    assert.equal(routeFirst.status, 200);
+    assert.deepEqual(await routeFirst.json(), { claimed: true, key: "evt_route_1" });
+
+    const routeDup = await instance.fetch(
+      new Request("https://workspace.internal/idempotency/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: "evt_route_1", nowIso: "2026-12-23T12:00:11Z" }),
+      }),
+    );
+    assert.equal(routeDup.status, 200);
+    assert.deepEqual(await routeDup.json(), { claimed: false, key: "evt_route_1" });
+  });
 });
 
 describe("Worker edge router", () => {
-  it("handles health, rejects unauthenticated requests, and strips spoofed identity headers", async () => {
+  it("verifies RS256 and ES256 JWKS signatures and rejects forged, wrong-kid, and alg=none JWTs", async () => {
+    const rsaKey = await generateRsaJwtKeypair("rsa-primary");
+    const otherRsaKey = await generateRsaJwtKeypair("rsa-forged");
+    const ecKey = await generateEs256JwtKeypair("ec-primary");
+    let jwksFetchCount = 0;
     const { namespace, capturedRequests } = createNamespace();
-    const worker = createWorker({ now: () => new Date("2026-12-23T12:00:00Z") });
+    const worker = createWorker({
+      now: () => new Date("2026-12-23T12:00:00Z"),
+      fetchJwks: async (url) => {
+        jwksFetchCount += 1;
+        assert.equal(url, "https://example.cloudflareaccess.com/cdn-cgi/access/certs");
+        return { keys: [rsaKey.publicJwk, ecKey.publicJwk] };
+      },
+    });
     const env = {
       WORKSPACES: namespace,
       ACCESS_ISSUER: "https://example.cloudflareaccess.com",
@@ -532,37 +691,25 @@ describe("Worker edge router", () => {
     assert.deepEqual(await health.json(), { ok: true, service: "personal-agent-harness-cloud" });
 
     const missingJwt = await worker.fetch(
-      new Request("https://cloud.example.com/api/workspaces/ws-main/entitlement"),
+      new Request("https://cloud.example.com/api/me/entitlement"),
       env,
     );
     assert.equal(missingJwt.status, 401);
 
-    const wrongAudJwt = makeFakeJwt({
-      iss: "https://example.cloudflareaccess.com",
-      aud: "wrong_aud",
-      sub: "user_1",
-      email: "owner@example.com",
-      exp: Math.floor(Date.parse("2026-12-23T13:00:00Z") / 1000),
-    });
-    const rejectedJwt = await worker.fetch(
-      new Request("https://cloud.example.com/api/workspaces/ws-main/entitlement", {
-        headers: { "cf-access-jwt-assertion": wrongAudJwt },
-      }),
-      env,
-    );
-    assert.equal(rejectedJwt.status, 401);
-
-    const validJwt = makeFakeJwt({
-      iss: "https://example.cloudflareaccess.com",
-      aud: "aud_harness_1",
+    const baseClaims = {
+      iss: env.ACCESS_ISSUER,
+      aud: env.ACCESS_AUD,
       sub: "sub_verified_42",
       email: "verified@example.com",
       exp: Math.floor(Date.parse("2026-12-23T13:00:00Z") / 1000),
-    });
+    };
+    const ownWorkspaceId = await deriveWorkspaceId(baseClaims.sub);
+
+    const validRs256Jwt = await signJwtRs256(baseClaims, rsaKey.privateKey, rsaKey.kid);
     const authed = await worker.fetch(
-      new Request("https://cloud.example.com/api/workspaces/ws-main/entitlement", {
+      new Request(`https://cloud.example.com/api/workspaces/${ownWorkspaceId}/entitlement`, {
         headers: {
-          "cf-access-jwt-assertion": validJwt,
+          "cf-access-jwt-assertion": validRs256Jwt,
           "x-harness-user": "spoofed-admin",
           "x-harness-email": "spoofed@evil.test",
           "x-harness-subject": "spoofed-sub",
@@ -573,22 +720,120 @@ describe("Worker edge router", () => {
       env,
     );
     assert.equal(authed.status, 200);
-    const body = await authed.json();
-    assert.equal(body.activeTier, "local_free");
+    assert.equal((await authed.json()).activeTier, "local_free");
+    assert.equal(jwksFetchCount, 1);
 
     const forwarded = capturedRequests.at(-1);
-    assert.equal(forwarded.workspaceId, "ws-main");
+    assert.equal(forwarded.workspaceId, ownWorkspaceId);
     assert.equal(forwarded.headers["x-harness-user"], undefined);
     assert.equal(forwarded.headers["cf-access-authenticated-user-email"], undefined);
-    assert.equal(forwarded.headers["x-harness-workspace"], "ws-main");
+    assert.equal(forwarded.headers["x-harness-workspace"], ownWorkspaceId);
     assert.equal(forwarded.headers["x-harness-subject"], "sub_verified_42");
     assert.equal(forwarded.headers["x-harness-email"], "verified@example.com");
+
+    const validEs256Jwt = await signJwtEs256(baseClaims, ecKey.privateKey, ecKey.kid);
+    const meResponse = await worker.fetch(
+      new Request("https://cloud.example.com/api/me/entitlement", {
+        headers: { "cf-access-jwt-assertion": validEs256Jwt },
+      }),
+      env,
+    );
+    assert.equal(meResponse.status, 200);
+    assert.equal(jwksFetchCount, 1);
+    assert.equal(capturedRequests.at(-1).workspaceId, ownWorkspaceId);
+
+    const forgedJwt = await signJwtRs256(baseClaims, otherRsaKey.privateKey, rsaKey.kid);
+    const forgedRes = await worker.fetch(
+      new Request("https://cloud.example.com/api/me/entitlement", {
+        headers: { "cf-access-jwt-assertion": forgedJwt },
+      }),
+      env,
+    );
+    assert.equal(forgedRes.status, 401);
+
+    const wrongKidJwt = await signJwtRs256(baseClaims, rsaKey.privateKey, "unknown-kid");
+    const wrongKidRes = await worker.fetch(
+      new Request("https://cloud.example.com/api/me/entitlement", {
+        headers: { "cf-access-jwt-assertion": wrongKidJwt },
+      }),
+      env,
+    );
+    assert.equal(wrongKidRes.status, 401);
+    assert.equal(jwksFetchCount, 2);
+
+    const algNoneJwt = makeFakeJwt(baseClaims, { alg: "none", typ: "JWT", kid: rsaKey.kid });
+    const algNoneRes = await worker.fetch(
+      new Request("https://cloud.example.com/api/me/entitlement", {
+        headers: { "cf-access-jwt-assertion": algNoneJwt },
+      }),
+      env,
+    );
+    assert.equal(algNoneRes.status, 401);
   });
 
-  it("handles POST /webhooks/billing end-to-end with HCLOUD1 minting and cancellation", async () => {
-    const kp = await generateEntitlementKeypair();
+  it("enforces strict sub-pinned workspace tenant isolation", async () => {
+    const rsaKey = await generateRsaJwtKeypair("rsa-tenant");
     const { namespace } = createNamespace();
-    const worker = createWorker({ now: () => new Date("2026-12-23T12:00:00Z") });
+    const worker = createWorker({
+      now: () => new Date("2026-12-23T12:00:00Z"),
+      fetchJwks: async () => ({ keys: [rsaKey.publicJwk] }),
+    });
+    const env = {
+      WORKSPACES: namespace,
+      ACCESS_ISSUER: "https://example.cloudflareaccess.com",
+      ACCESS_AUD: "aud_harness_1",
+    };
+
+    const aliceJwt = await signJwtRs256(
+      {
+        iss: env.ACCESS_ISSUER,
+        aud: env.ACCESS_AUD,
+        sub: "user_alice",
+        email: "alice@example.com",
+        exp: Math.floor(Date.parse("2026-12-23T13:00:00Z") / 1000),
+      },
+      rsaKey.privateKey,
+      rsaKey.kid,
+    );
+    const aliceWs = await deriveWorkspaceId("user_alice");
+    const bobWs = await deriveWorkspaceId("user_bob");
+
+    const ownRes = await worker.fetch(
+      new Request(`https://cloud.example.com/api/workspaces/${aliceWs}/entitlement`, {
+        headers: { "cf-access-jwt-assertion": aliceJwt },
+      }),
+      env,
+    );
+    assert.equal(ownRes.status, 200);
+
+    const crossRes = await worker.fetch(
+      new Request(`https://cloud.example.com/api/workspaces/${bobWs}/entitlement`, {
+        headers: { "cf-access-jwt-assertion": aliceJwt },
+      }),
+      env,
+    );
+    assert.equal(crossRes.status, 403);
+    assert.equal((await crossRes.json()).error, "Forbidden workspace access");
+
+    const meRes = await worker.fetch(
+      new Request("https://cloud.example.com/api/me/entitlement", {
+        headers: { "cf-access-jwt-assertion": aliceJwt },
+      }),
+      env,
+    );
+    assert.equal(meRes.status, 200);
+  });
+
+  it("handles POST /webhooks/billing with HCLOUD1 minting, replay protection, and cancellation", async () => {
+    const kp = await generateEntitlementKeypair();
+    const rsaKey = await generateRsaJwtKeypair("rsa-billing");
+    const { namespace } = createNamespace();
+    const nowIso = "2026-12-23T12:00:00Z";
+    const nowSec = Math.floor(Date.parse(nowIso) / 1000);
+    const worker = createWorker({
+      now: () => new Date(nowIso),
+      fetchJwks: async () => ({ keys: [rsaKey.publicJwk] }),
+    });
     const env = {
       WORKSPACES: namespace,
       ACCESS_ISSUER: "https://example.cloudflareaccess.com",
@@ -598,10 +843,12 @@ describe("Worker edge router", () => {
       ENTITLEMENT_PUBLIC_KEY: kp.publicKey,
     };
 
+    const buyerWorkspaceId = await deriveWorkspaceId("sub_buyer");
     const createPayload = JSON.stringify({
+      id: "evt_create_77",
       meta: {
         event_name: "subscription_created",
-        custom_data: { workspace_id: "ws-pro" },
+        custom_data: { workspace_id: buyerWorkspaceId },
       },
       data: {
         id: "sub_77",
@@ -626,12 +873,41 @@ describe("Worker edge router", () => {
     assert.equal(badWebhook.status, 401);
 
     const goodSig = await hmacHex(createPayload, env.BILLING_WEBHOOK_SECRET);
+    const staleRes = await worker.fetch(
+      new Request("https://cloud.example.com/webhooks/billing", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature": goodSig,
+          "x-webhook-timestamp": String(nowSec - 301),
+        },
+        body: createPayload,
+      }),
+      env,
+    );
+    assert.equal(staleRes.status, 401);
+
+    const futureRes = await worker.fetch(
+      new Request("https://cloud.example.com/webhooks/billing", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature": goodSig,
+          "x-webhook-timestamp": String(nowSec + 301),
+        },
+        body: createPayload,
+      }),
+      env,
+    );
+    assert.equal(futureRes.status, 401);
+
     const created = await worker.fetch(
       new Request("https://cloud.example.com/webhooks/billing", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-signature": goodSig,
+          "x-webhook-timestamp": String(nowSec),
         },
         body: createPayload,
       }),
@@ -645,15 +921,34 @@ describe("Worker edge router", () => {
     assert.equal(verified.tier, "cloud_pro");
     assert.equal(verified.email, "buyer@example.com");
 
-    const validJwt = makeFakeJwt({
-      iss: env.ACCESS_ISSUER,
-      aud: env.ACCESS_AUD,
-      sub: "sub_buyer",
-      email: "buyer@example.com",
-      exp: Math.floor(Date.parse("2026-12-23T13:00:00Z") / 1000),
-    });
+    const replay = await worker.fetch(
+      new Request("https://cloud.example.com/webhooks/billing", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature": goodSig,
+          "x-webhook-timestamp": String(nowSec),
+        },
+        body: createPayload,
+      }),
+      env,
+    );
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), { ok: true, duplicate: true });
+
+    const validJwt = await signJwtRs256(
+      {
+        iss: env.ACCESS_ISSUER,
+        aud: env.ACCESS_AUD,
+        sub: "sub_buyer",
+        email: "buyer@example.com",
+        exp: Math.floor(Date.parse("2026-12-23T13:00:00Z") / 1000),
+      },
+      rsaKey.privateKey,
+      rsaKey.kid,
+    );
     const statusAfterCreate = await worker.fetch(
-      new Request("https://cloud.example.com/api/workspaces/ws-pro/entitlement", {
+      new Request(`https://cloud.example.com/api/workspaces/${buyerWorkspaceId}/entitlement`, {
         headers: { "cf-access-jwt-assertion": validJwt },
       }),
       env,
@@ -662,9 +957,10 @@ describe("Worker edge router", () => {
     assert.equal(statusAfterCreateJson.activeTier, "cloud_pro");
 
     const cancelPayload = JSON.stringify({
+      id: "evt_cancel_77",
       meta: {
         event_name: "subscription_cancelled",
-        custom_data: { workspace_id: "ws-pro" },
+        custom_data: { workspace_id: buyerWorkspaceId },
       },
       data: { id: "sub_77" },
     });
@@ -685,12 +981,38 @@ describe("Worker edge router", () => {
     assert.equal(cancelledJson.tier, "local_free");
 
     const statusAfterCancel = await worker.fetch(
-      new Request("https://cloud.example.com/api/workspaces/ws-pro/entitlement", {
+      new Request("https://cloud.example.com/api/me/entitlement", {
         headers: { "cf-access-jwt-assertion": validJwt },
       }),
       env,
     );
     const statusAfterCancelJson = await statusAfterCancel.json();
     assert.equal(statusAfterCancelJson.activeTier, "local_free");
+
+    const bodyTsPayload = JSON.stringify({
+      id: "evt_stale_body_ts",
+      timestamp: nowSec - 600,
+      meta: {
+        event_name: "subscription_created",
+        custom_data: { workspace_id: buyerWorkspaceId },
+      },
+      data: {
+        id: "sub_78",
+        attributes: { user_email: "buyer@example.com" },
+      },
+    });
+    const bodyTsSig = await hmacHex(bodyTsPayload, env.BILLING_WEBHOOK_SECRET);
+    const bodyTsRes = await worker.fetch(
+      new Request("https://cloud.example.com/webhooks/billing", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-signature": bodyTsSig,
+        },
+        body: bodyTsPayload,
+      }),
+      env,
+    );
+    assert.equal(bodyTsRes.status, 401);
   });
 });

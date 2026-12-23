@@ -97,6 +97,7 @@ export interface ArtifactRecord {
   byteSize: number;
   privacyRevision: number;
   state: ArtifactState;
+  dataBase64?: string | null;
   createdAt: string;
   updatedAt: string;
 }

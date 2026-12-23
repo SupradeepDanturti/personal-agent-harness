@@ -29,13 +29,35 @@ const BILLING_EVENT_TIERS: Readonly<Record<string, PlanTier>> = {
 };
 
 const WORKSPACE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true });
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const WEBHOOK_MAX_SKEW_SECONDS = 300;
+
+export interface JwkKey extends JsonWebKey {
+  kid?: string;
+  alg?: string;
+  use?: string;
+}
+
+export interface JwksDocument {
+  keys: JwkKey[];
+}
+
+export type JwksFetcher = (url: string) => Promise<JwksDocument>;
 
 export type AccessJwtVerifier = (token: string, env: Env) => Promise<AccessClaims | null>;
 
 export interface WorkerOptions {
   verifyAccessJwt?: AccessJwtVerifier;
+  fetchJwks?: JwksFetcher;
   now?: () => Date;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -66,9 +88,109 @@ function decodeJwtSegment(segment: string): Record<string, unknown> | null {
   }
 }
 
-export function createDefaultAccessJwtVerifier(nowFn: () => Date = () => new Date()): AccessJwtVerifier {
+export async function deriveWorkspaceId(sub: string): Promise<string> {
+  const digest = await sha256Hex(sub.trim());
+  return `ws_${digest.slice(0, 24)}`;
+}
+
+async function defaultFetchJwks(url: string): Promise<JwksDocument> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`JWKS fetch failed with status ${response.status}`);
+  }
+  const parsed = (await response.json()) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid JWKS response");
+  }
+  const keys = (parsed as { keys?: unknown }).keys;
+  if (!Array.isArray(keys)) {
+    throw new Error("Invalid JWKS keys array");
+  }
+  return { keys: keys as JwkKey[] };
+}
+
+async function verifyJwtSignature(
+  alg: string,
+  jwk: JwkKey,
+  signingInput: string,
+  signatureB64: string,
+): Promise<boolean> {
+  let signature: Uint8Array;
+  try {
+    signature = base64UrlDecode(signatureB64, "jwt signature");
+  } catch {
+    return false;
+  }
+  const data = TEXT_ENCODER.encode(signingInput);
+  if (alg === "RS256") {
+    if (jwk.kty !== "RSA" || (jwk.alg !== undefined && jwk.alg !== "RS256")) {
+      return false;
+    }
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    return crypto.subtle.verify(
+      { name: "RSASSA-PKCS1-v1_5" },
+      key,
+      toArrayBuffer(signature),
+      toArrayBuffer(data),
+    );
+  }
+  if (alg === "ES256") {
+    if (
+      jwk.kty !== "EC" ||
+      jwk.crv !== "P-256" ||
+      (jwk.alg !== undefined && jwk.alg !== "ES256")
+    ) {
+      return false;
+    }
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    return crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      toArrayBuffer(signature),
+      toArrayBuffer(data),
+    );
+  }
+  return false;
+}
+
+export function createDefaultAccessJwtVerifier(
+  nowFn: () => Date = () => new Date(),
+  fetchJwks: JwksFetcher = defaultFetchJwks,
+): AccessJwtVerifier {
+  const cache = new Map<string, { keys: JwkKey[]; fetchedAtMs: number }>();
+
+  async function loadKeys(jwksUrl: string, forceRefresh: boolean): Promise<JwkKey[]> {
+    const nowMs = nowFn().getTime();
+    const cached = cache.get(jwksUrl);
+    if (!forceRefresh && cached && nowMs - cached.fetchedAtMs < JWKS_CACHE_TTL_MS) {
+      return cached.keys;
+    }
+    const doc = await fetchJwks(jwksUrl);
+    if (!doc || !Array.isArray(doc.keys)) {
+      return [];
+    }
+    cache.set(jwksUrl, { keys: doc.keys, fetchedAtMs: nowMs });
+    return doc.keys;
+  }
+
   return async (token: string, env: Env): Promise<AccessClaims | null> => {
     if (!env.ACCESS_ISSUER || !env.ACCESS_AUD) {
+      return null;
+    }
+    const issuerBase = env.ACCESS_ISSUER.trim().replace(/\/$/, "");
+    if (!issuerBase) {
       return null;
     }
     const parts = token.trim().split(".");
@@ -80,16 +202,21 @@ export function createDefaultAccessJwtVerifier(nowFn: () => Date = () => new Dat
     if (!header || !payload) {
       return null;
     }
-    if (typeof header.alg !== "string" || header.alg === "none") {
+    const alg = typeof header.alg === "string" ? header.alg : "";
+    if (alg !== "RS256" && alg !== "ES256") {
       return null;
     }
-    const iss = payload.iss;
+    const kid = typeof header.kid === "string" ? header.kid.trim() : "";
+    if (!kid) {
+      return null;
+    }
+    const iss = typeof payload.iss === "string" ? payload.iss.trim().replace(/\/$/, "") : "";
     const sub = payload.sub;
     const aud = payload.aud;
     const exp = payload.exp;
     const nbf = payload.nbf;
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-    if (typeof iss !== "string" || iss !== env.ACCESS_ISSUER) {
+    if (iss !== issuerBase) {
       return null;
     }
     if (typeof sub !== "string" || sub.trim().length === 0) {
@@ -108,15 +235,71 @@ export function createDefaultAccessJwtVerifier(nowFn: () => Date = () => new Dat
     if (nbf !== undefined && (typeof nbf !== "number" || !Number.isFinite(nbf) || nbf > nowSeconds)) {
       return null;
     }
+    const jwksUrl = `${issuerBase}/cdn-cgi/access/certs`;
+    let keys: JwkKey[];
+    try {
+      keys = await loadKeys(jwksUrl, false);
+    } catch {
+      return null;
+    }
+    let jwk = keys.find((entry) => entry.kid === kid);
+    if (!jwk) {
+      try {
+        keys = await loadKeys(jwksUrl, true);
+      } catch {
+        return null;
+      }
+      jwk = keys.find((entry) => entry.kid === kid);
+    }
+    if (!jwk) {
+      return null;
+    }
+    let signatureValid = false;
+    try {
+      signatureValid = await verifyJwtSignature(alg, jwk, `${parts[0]}.${parts[1]}`, parts[2]);
+    } catch {
+      return null;
+    }
+    if (!signatureValid) {
+      return null;
+    }
     return {
       sub: sub.trim(),
       email,
-      iss,
+      iss: payload.iss as string,
       aud: aud as string | string[],
       exp,
       nbf: typeof nbf === "number" ? nbf : undefined,
     };
   };
+}
+
+function parseWebhookTimestampSeconds(rawValue: unknown): number | null {
+  if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue)) {
+      return null;
+    }
+    return Math.abs(rawValue) > 1e12 ? rawValue / 1000 : rawValue;
+  }
+  if (typeof rawValue === "string") {
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (!Number.isFinite(numeric)) {
+        return null;
+      }
+      return Math.abs(numeric) > 1e12 ? numeric / 1000 : numeric;
+    }
+    const parsedMs = Date.parse(trimmed);
+    if (!Number.isFinite(parsedMs)) {
+      return null;
+    }
+    return parsedMs / 1000;
+  }
+  return null;
 }
 
 function parseBillingWebhook(raw: unknown, env: Env): BillingWebhookEvent | null {
@@ -184,9 +367,37 @@ function parseBillingWebhook(raw: unknown, env: Env): BillingWebhookEvent | null
   };
 }
 
+async function forwardToWorkspace(
+  request: Request,
+  env: Env,
+  workspaceId: string,
+  suffix: string,
+  url: URL,
+  claims: AccessClaims,
+): Promise<Response> {
+  const sanitizedHeaders = stripIdentityHeaders(request.headers);
+  sanitizedHeaders.set("x-harness-workspace", workspaceId);
+  sanitizedHeaders.set("x-harness-subject", claims.sub);
+  if (claims.email) {
+    sanitizedHeaders.set("x-harness-email", claims.email);
+  }
+  const forwardUrl = new URL(`https://workspace.internal${suffix}${url.search}`);
+  const method = request.method.toUpperCase();
+  const init: RequestInit = {
+    method,
+    headers: sanitizedHeaders,
+  };
+  if (method !== "GET" && method !== "HEAD") {
+    init.body = await request.arrayBuffer();
+  }
+  const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(workspaceId));
+  return stub.fetch(new Request(forwardUrl.toString(), init));
+}
+
 export function createWorker(options: WorkerOptions = {}) {
   const nowFn = options.now ?? (() => new Date());
-  const verifyAccessJwt = options.verifyAccessJwt ?? createDefaultAccessJwtVerifier(nowFn);
+  const verifyAccessJwt =
+    options.verifyAccessJwt ?? createDefaultAccessJwtVerifier(nowFn, options.fetchJwks);
 
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
@@ -219,6 +430,19 @@ export function createWorker(options: WorkerOptions = {}) {
         } catch {
           return jsonResponse({ ok: false, error: "invalid_json" }, 400);
         }
+        const parsedRecord =
+          parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : null;
+        const headerTs = request.headers.get("x-webhook-timestamp");
+        const bodyTs = parsedRecord?.timestamp;
+        if (headerTs !== null || bodyTs !== undefined) {
+          const tsSeconds = parseWebhookTimestampSeconds(headerTs !== null ? headerTs : bodyTs);
+          const nowSeconds = Math.floor(nowFn().getTime() / 1000);
+          if (tsSeconds === null || Math.abs(nowSeconds - tsSeconds) > WEBHOOK_MAX_SKEW_SECONDS) {
+            return jsonResponse({ ok: false, error: "invalid_webhook_timestamp" }, 401);
+          }
+        }
         const event = parseBillingWebhook(parsed, env);
         if (!event) {
           return jsonResponse({ ok: false, error: "invalid_event" }, 400);
@@ -228,6 +452,30 @@ export function createWorker(options: WorkerOptions = {}) {
           return jsonResponse({ ok: true, ignored: true, eventName: event.eventName });
         }
         const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(event.workspaceId));
+        const eventIdRaw =
+          (typeof parsedRecord?.id === "string" && parsedRecord.id.trim().length > 0
+            ? parsedRecord.id.trim()
+            : null) ??
+          (request.headers.get("x-event-id")?.trim() || null) ??
+          (await sha256Hex(rawBody));
+        const claimRes = await stub.fetch(
+          new Request("https://workspace.internal/idempotency/claim", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              key: `billing_webhook:${eventIdRaw}`,
+              scope: "billing_webhook",
+              nowIso: formatUtcIso(nowFn()),
+            }),
+          }),
+        );
+        if (!claimRes.ok) {
+          return jsonResponse({ ok: false, error: "idempotency_check_failed" }, 502);
+        }
+        const claimBody = (await claimRes.json()) as { claimed?: boolean };
+        if (claimBody.claimed === false) {
+          return jsonResponse({ ok: true, duplicate: true });
+        }
         if (mappedTier === "local_free") {
           const response = await stub.fetch(
             new Request("https://workspace.internal/entitlement", { method: "DELETE" }),
@@ -289,13 +537,8 @@ export function createWorker(options: WorkerOptions = {}) {
         });
       }
 
-      const workspaceMatch = path.match(/^\/api\/workspaces\/([^/]+)(\/.*)?$/);
-      if (workspaceMatch) {
-        const workspaceId = decodeURIComponent(workspaceMatch[1]);
-        if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
-          return jsonResponse({ ok: false, error: "invalid_workspace_id" }, 400);
-        }
-        const sanitizedHeaders = stripIdentityHeaders(request.headers);
+      const meMatch = path.match(/^\/api\/me(\/.*)?$/);
+      if (meMatch) {
         const accessJwt = request.headers.get("cf-access-jwt-assertion");
         if (!accessJwt || accessJwt.trim().length === 0) {
           return jsonResponse({ ok: false, error: "missing_access_jwt" }, 401);
@@ -304,22 +547,31 @@ export function createWorker(options: WorkerOptions = {}) {
         if (!claims) {
           return jsonResponse({ ok: false, error: "invalid_access_jwt" }, 401);
         }
-        sanitizedHeaders.set("x-harness-workspace", workspaceId);
-        sanitizedHeaders.set("x-harness-subject", claims.sub);
-        if (claims.email) {
-          sanitizedHeaders.set("x-harness-email", claims.email);
+        const workspaceId = await deriveWorkspaceId(claims.sub);
+        const suffix = meMatch[1] || "/";
+        return forwardToWorkspace(request, env, workspaceId, suffix, url, claims);
+      }
+
+      const workspaceMatch = path.match(/^\/api\/workspaces\/([^/]+)(\/.*)?$/);
+      if (workspaceMatch) {
+        const workspaceId = decodeURIComponent(workspaceMatch[1]);
+        if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
+          return jsonResponse({ ok: false, error: "invalid_workspace_id" }, 400);
+        }
+        const accessJwt = request.headers.get("cf-access-jwt-assertion");
+        if (!accessJwt || accessJwt.trim().length === 0) {
+          return jsonResponse({ ok: false, error: "missing_access_jwt" }, 401);
+        }
+        const claims = await verifyAccessJwt(accessJwt.trim(), env);
+        if (!claims) {
+          return jsonResponse({ ok: false, error: "invalid_access_jwt" }, 401);
+        }
+        const expectedWorkspaceId = await deriveWorkspaceId(claims.sub);
+        if (workspaceId !== expectedWorkspaceId) {
+          return jsonResponse({ ok: false, error: "Forbidden workspace access" }, 403);
         }
         const suffix = workspaceMatch[2] || "/";
-        const forwardUrl = new URL(`https://workspace.internal${suffix}${url.search}`);
-        const init: RequestInit = {
-          method,
-          headers: sanitizedHeaders,
-        };
-        if (method !== "GET" && method !== "HEAD") {
-          init.body = await request.arrayBuffer();
-        }
-        const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(workspaceId));
-        return stub.fetch(new Request(forwardUrl.toString(), init));
+        return forwardToWorkspace(request, env, workspaceId, suffix, url, claims);
       }
 
       return jsonResponse({ ok: false, error: "not_found" }, 404);
