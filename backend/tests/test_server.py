@@ -8,7 +8,14 @@ from fastapi.responses import JSONResponse
 
 from tests.offline_loop import OfflineAsyncCase
 from harness.core.config import Config
-from harness.api.server import MAX_REQUEST_BYTES, RequestGuards, create_app
+from harness.api.server import (
+    AUTH_RATE_LIMIT_MAX_KEYS,
+    AuthRateLimiter,
+    CONTENT_SECURITY_POLICY,
+    MAX_REQUEST_BYTES,
+    RequestGuards,
+    create_app,
+)
 
 
 class FakeRuntime:
@@ -160,6 +167,105 @@ class ServerTests(OfflineAsyncCase):
     async def test_no_cors_headers_are_added(self):
         response = await self.client.get("/health", headers={"Origin": "https://attacker.example"})
         self.assertNotIn("access-control-allow-origin", response.headers)
+
+    async def test_csp_header_present_and_preserves_existing(self):
+        health = await self.client.get("/health")
+        self.assertEqual(health.headers["content-security-policy"], CONTENT_SECURITY_POLICY)
+        unauth = await self.client.get("/api/status")
+        self.assertEqual(unauth.headers["content-security-policy"], CONTENT_SECURITY_POLICY)
+        oversized = await self.client.post(
+            "/api/run",
+            content=b"x" * (MAX_REQUEST_BYTES + 1),
+            headers={"Authorization": f"Bearer {self.config.token}"},
+        )
+        self.assertEqual(oversized.headers["content-security-policy"], CONTENT_SECURITY_POLICY)
+
+        async def custom_csp_app(scope, receive, send):
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/plain"),
+                    (b"content-security-policy", b"default-src 'none'"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        sent = []
+        async def send(message):
+            sent.append(message)
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await RequestGuards(custom_csp_app, 8787)(
+            {"type": "http", "method": "GET", "path": "/custom", "headers": [(b"host", b"127.0.0.1:8787")]},
+            receive,
+            send,
+        )
+        csp_values = [v for k, v in sent[0]["headers"] if k.lower() == b"content-security-policy"]
+        self.assertEqual(csp_values, [b"default-src 'none'"])
+
+    async def test_cross_origin_mutation_rejected_and_same_origin_allowed(self):
+        auth = {"Authorization": f"Bearer {self.config.token}"}
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            res = await self.client.request(
+                method,
+                "/api/tasks/123",
+                headers={**auth, "Origin": "https://attacker.example"},
+            )
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(res.json(), {"error": "Cross-origin mutation rejected"})
+            self.assertEqual(res.headers["content-security-policy"], CONTENT_SECURITY_POLICY)
+
+        null_origin = await self.client.post("/api/run", json={}, headers={**auth, "Origin": "null"})
+        self.assertEqual(null_origin.status_code, 403)
+
+        bad_scheme = await self.client.post(
+            "/api/run",
+            json={},
+            headers={**auth, "Origin": "ftp://127.0.0.1:8787"},
+        )
+        self.assertEqual(bad_scheme.status_code, 403)
+
+        same_origin = await self.client.post(
+            "/api/run",
+            json={},
+            headers={**auth, "Origin": "http://127.0.0.1:8787"},
+        )
+        self.assertEqual(same_origin.status_code, 200)
+
+    async def test_failed_auth_rate_limit_and_reset(self):
+        for _ in range(5):
+            res = await self.client.get("/api/status", headers={"Authorization": "Bearer wrong"})
+            self.assertEqual(res.status_code, 401)
+        ok = await self.client.get("/api/status", headers={"Authorization": f"Bearer {self.config.token}"})
+        self.assertEqual(ok.status_code, 200)
+
+        for _ in range(10):
+            res = await self.client.get("/api/status", headers={"Authorization": "Bearer wrong"})
+            self.assertEqual(res.status_code, 401)
+
+        blocked = await self.client.get("/api/status", headers={"Authorization": "Bearer wrong"})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked.json(), {"error": "Too many failed authentication attempts"})
+
+        blocked_even_valid = await self.client.get(
+            "/api/status",
+            headers={"Authorization": f"Bearer {self.config.token}"},
+        )
+        self.assertEqual(blocked_even_valid.status_code, 429)
+
+    async def test_auth_rate_limiter_window_and_bound(self):
+        now = 100.0
+        limiter = AuthRateLimiter(max_attempts=10, window_seconds=60.0, max_keys=AUTH_RATE_LIMIT_MAX_KEYS, clock=lambda: now)
+        for _ in range(10):
+            limiter.record_failure("10.0.0.1")
+        self.assertTrue(limiter.is_limited("10.0.0.1"))
+        now = 161.0
+        self.assertFalse(limiter.is_limited("10.0.0.1"))
+
+        for i in range(AUTH_RATE_LIMIT_MAX_KEYS + 50):
+            limiter.record_failure(f"192.0.2.{i}")
+        self.assertLessEqual(len(limiter._attempts), AUTH_RATE_LIMIT_MAX_KEYS)
 
 
 if __name__ == "__main__":

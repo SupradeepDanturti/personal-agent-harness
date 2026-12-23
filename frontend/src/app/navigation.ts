@@ -3,6 +3,7 @@ export const views = [
   "Feed",
   "Ideas",
   "Goals",
+  "Playbooks",
   "Library",
   "Memory",
   "History",
@@ -41,7 +42,7 @@ export function readDestination(): Destination {
   return { view, id: parameters.get("id") || undefined, kind: parameters.get("kind") || undefined };
 }
 export const navigationGroups: { label: string; items: readonly View[] }[] = [
-  { label: "Your work", items: ["Library", "Goals", "Tasks", "Workflows", "Schedules"] },
+  { label: "Your work", items: ["Library", "Playbooks", "Goals", "Tasks", "Workflows", "Schedules"] },
   { label: "Everyday", items: ["Chat", "Feed", "Ideas", "Inbox", "Approvals"] },
   { label: "Your knowledge", items: ["History", "Memory", "People", "Files"] },
   { label: "Tools & settings", items: ["Browser", "Connections", "Activity", "Repairs", "Evidence"] },
@@ -52,6 +53,7 @@ export const descriptions: Record<View, string> = {
   Feed: "Sourced updates from completed agent work.",
   Ideas: "Useful next steps to review and refine.",
   Goals: "A plan, its progress, and the next useful step.",
+  Playbooks: "One-click specialist teams and monitors with clear safety boundaries.",
   Memory: "What your assistant knows, and why it knows it.",
   Schedules: "Work that starts at the right time.",
   Tasks: "Follow background work from request to result.",
