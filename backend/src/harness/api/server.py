@@ -3,9 +3,12 @@ from __future__ import annotations
 import hmac
 import inspect
 import json
+import time
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -15,6 +18,70 @@ from harness.core.config import Config, load_config, container_hosts
 
 MAX_REQUEST_BYTES = 64 * 1024
 PUBLIC_PATHS = frozenset(("/health", "/oauth/google/callback"))
+AUTH_RATE_LIMIT_MAX = 10
+AUTH_RATE_LIMIT_WINDOW_SECONDS = 60.0
+AUTH_RATE_LIMIT_MAX_KEYS = 1024
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'"
+)
+SECURITY_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cache-control", b"no-store"),
+    (b"content-security-policy", CONTENT_SECURITY_POLICY.encode("ascii")),
+)
+MUTATING_METHODS = frozenset(("POST", "PUT", "PATCH", "DELETE"))
+
+
+class AuthRateLimiter:
+    def __init__(
+        self,
+        max_attempts: int = AUTH_RATE_LIMIT_MAX,
+        window_seconds: float = AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        max_keys: int = AUTH_RATE_LIMIT_MAX_KEYS,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._clock = clock or time.monotonic
+        self._attempts: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def _prune(self, key: str, now: float) -> deque[float] | None:
+        bucket = self._attempts.get(key)
+        if bucket is None:
+            return None
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if not bucket:
+            del self._attempts[key]
+            return None
+        return bucket
+
+    def is_limited(self, key: str) -> bool:
+        now = self._clock()
+        bucket = self._prune(key, now)
+        return bucket is not None and len(bucket) >= self.max_attempts
+
+    def record_failure(self, key: str) -> bool:
+        now = self._clock()
+        bucket = self._prune(key, now)
+        if bucket is None:
+            if len(self._attempts) >= self.max_keys:
+                self._attempts.popitem(last=False)
+            bucket = deque()
+            self._attempts[key] = bucket
+        else:
+            self._attempts.move_to_end(key)
+        bucket.append(now)
+        return len(bucket) >= self.max_attempts
+
+    def reset(self, key: str) -> None:
+        self._attempts.pop(key, None)
 
 
 class RequestGuards:
@@ -32,9 +99,19 @@ class RequestGuards:
         if host not in self.allowed_hosts:
             await self._respond(send, 400, b'{"detail":"Invalid Host header"}', "application/json")
             return
-        if scope.get("path", "").startswith("/api/browser/manual/") and host not in self.loopback_hosts:
+        req_path = scope.get("path", "")
+        method = scope.get("method", "").upper()
+        if req_path.startswith("/api/browser/manual/") and host not in self.loopback_hosts:
             await self._respond(send, 403, b'{"error":"Manual browser control requires a loopback address"}', "application/json")
             return
+        if method in MUTATING_METHODS and (req_path == "/api" or req_path.startswith("/api/")):
+            origin_raw = headers.get(b"origin")
+            if origin_raw is not None:
+                origin = origin_raw.decode("latin-1").strip()
+                parsed = urlsplit(origin)
+                if parsed.scheme.lower() not in ("http", "https") or parsed.netloc.lower() != host:
+                    await self._respond(send, 403, b'{"error":"Cross-origin mutation rejected"}', "application/json")
+                    return
         length = headers.get(b"content-length")
         if length:
             try:
@@ -50,10 +127,7 @@ class RequestGuards:
                 if message["type"] == "http.response.start":
                     response_headers = list(message.get("headers", []))
                     present = {k.lower() for k, _ in response_headers}
-                    for key, value in ((b"x-content-type-options", b"nosniff"),
-                                       (b"x-frame-options", b"DENY"),
-                                       (b"referrer-policy", b"no-referrer"),
-                                       (b"cache-control", b"no-store")):
+                    for key, value in SECURITY_HEADERS:
                         if key not in present:
                             response_headers.append((key, value))
                     message = {**message, "headers": response_headers}
@@ -90,10 +164,7 @@ class RequestGuards:
             if message["type"] == "http.response.start":
                 response_headers = list(message.get("headers", []))
                 present = {k.lower() for k, _ in response_headers}
-                for key, value in ((b"x-content-type-options", b"nosniff"),
-                                   (b"x-frame-options", b"DENY"),
-                                   (b"referrer-policy", b"no-referrer"),
-                                   (b"cache-control", b"no-store")):
+                for key, value in SECURITY_HEADERS:
                     if key not in present:
                         response_headers.append((key, value))
                 message = {**message, "headers": response_headers}
@@ -106,10 +177,7 @@ class RequestGuards:
         await send({"type": "http.response.start", "status": status,
                     "headers": [(b"content-type", media_type.encode()),
                                 (b"content-length", str(len(body)).encode()),
-                                (b"cache-control", b"no-store"),
-                                (b"x-content-type-options", b"nosniff"),
-                                (b"x-frame-options", b"DENY"),
-                                (b"referrer-policy", b"no-referrer")]})
+                                *SECURITY_HEADERS]})
         await send({"type": "http.response.body", "body": body})
 
 
@@ -154,6 +222,7 @@ def create_app(config: Config | None = None, runtime_factory: Callable | None = 
     if config.allowed_hosts and not config.container_mode:
         raise ValueError('Additional allowed hosts require container mode')
     app.add_middleware(RequestGuards, port=config.port, allowed_hosts=config.allowed_hosts)
+    auth_limiter = AuthRateLimiter()
 
     @app.get("/health")
     async def health():
@@ -169,9 +238,14 @@ def create_app(config: Config | None = None, runtime_factory: Callable | None = 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     @app.api_route("/api", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def api(request: Request, path: str = ""):
+        client_ip = request.client.host if request.client and request.client.host else "unknown"
+        if auth_limiter.is_limited(client_ip):
+            return _response(JSONResponse({"error": "Too many failed authentication attempts"}, status_code=429))
         if not _authorized(request, config.token):
+            auth_limiter.record_failure(client_ip)
             return _response(JSONResponse({"error": "Unauthorized"}, status_code=401,
                                           headers={"WWW-Authenticate": "Bearer"}))
+        auth_limiter.reset(client_ip)
         runtime = getattr(request.app.state, "runtime", None)
         if runtime is None:
             return _response(JSONResponse({"error": "Service unavailable"}, status_code=503))
