@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("  1. Start with Docker:     docker compose up --build")
         print(f"  2. Open in your browser:  http://127.0.0.1:{args.port}")
-    print(f"  4. Link Jarvis Parallax:  make connect HARNESS_ENV={env_path}")
+    print(f"  4. Link AetherDeck (Jarvis desk cockpit):  make connect HARNESS_ENV={env_path}")
     return 0
 
 
