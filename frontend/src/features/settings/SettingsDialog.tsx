@@ -8,7 +8,7 @@ import { Button, TextInput } from "../../components/controls";
 import { ReadableExport } from "../discovery/ReadableExport";
 import { Connections } from "../connections/Connections";
 
-const sections = ["General", "Plan & Cloud", "Connectors", "Permissions", "Data controls", "Help & support"] as const;
+const sections = ["General", "Connectors", "Permissions", "Data controls", "Help & support", "Plan & Cloud"] as const;
 type Section = typeof sections[number];
 type Props = {
   api: Api;
