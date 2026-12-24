@@ -29,6 +29,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             model = await runtime.validate_model(body.get('modelId'))
             runtime.store.set_setting('defaultModelId', model)
             return JSONResponse({'defaultModelId':model})
+        if route == '/proactivity/settings' and method == 'PUT':
+            return JSONResponse(runtime.proactive.save_settings(body))
         if method == 'GET':
             if route == '/models':
                 return JSONResponse(await runtime.model_catalog())
@@ -155,6 +157,15 @@ async def dispatch(runtime, method, path, body=None, query=None):
                     file = {**file, 'reportSources': sources}
                 return JSONResponse(file)
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
+            if route == '/proactivity/settings': return JSONResponse(runtime.proactive.load_settings())
+            if route == '/proactivity/handoffs':
+                raw_limit = query.get('limit', '50')
+                try:
+                    limit = int(raw_limit)
+                except (TypeError, ValueError):
+                    raise ValueError('limit must be an integer between 1 and 500') from None
+                decision_filter = query.get('decision') or None
+                return JSONResponse({'handoffs': runtime.proactive.list_decisions(limit=limit, decision=decision_filter)})
         if method == 'POST':
             if route in ('/tasks','/workflows','/schedules','/hooks') or re.fullmatch(r'/goals/[^/]+/run', route):
                 job_model = body.get('modelId', runtime.default_model)
@@ -262,6 +273,29 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 if not goal: raise ValueError('Active goal not found')
                 return JSONResponse(runtime.store.create_task(dict(prompt='Advance this goal using actual tools. Do not mark steps complete without evidence. ' + dump(goal), kind='goal', goalId=id_, modelId=job_model)), 202)
             if route == '/schedules': return JSONResponse(runtime.create_schedule(body), 201)
+            if route == '/proactivity/run':
+                slot = body.get('slot', 'morning_brief')
+                prompt_text = runtime.proactive.load_slot_prompt(slot)
+                observed_urls = body.get('observedUrls')
+                if observed_urls is None:
+                    observed_urls = ()
+                elif not isinstance(observed_urls, (list, tuple)) or any(not isinstance(u, str) for u in observed_urls):
+                    raise ValueError('observedUrls must be a list of URL strings')
+                result = runtime.proactive.evaluate_and_record(
+                    slot,
+                    body.get('text', ''),
+                    source_kind=body.get('sourceKind', 'proactive'),
+                    source_id=body.get('sourceId', ''),
+                    goal_id=body.get('goalId'),
+                    previous_fingerprint=body.get('previousFingerprint'),
+                    observed_urls=tuple(observed_urls),
+                    observed_at=body.get('observedAt'),
+                    require_sources=bool(body.get('requireSources', False)),
+                    held_back_reason=body.get('heldBackReason'),
+                    no_reply_needed=bool(body.get('noReplyNeeded', False)),
+                    now=body.get('now'),
+                )
+                return JSONResponse({**result, 'promptLength': len(prompt_text)})
             if route == '/tasks': return JSONResponse(runtime.store.create_task(dict(modelId=job_model, prompt=text(body.get('prompt')), kind='dream' if body.get('kind') == 'dream' else 'task')), 202)
             if re.fullmatch(r'/tasks/[^/]+/cancel', route): return JSONResponse(runtime.cancel_task(id_))
             if re.fullmatch(r'/tasks/[^/]+/retry', route):
