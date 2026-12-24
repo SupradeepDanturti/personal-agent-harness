@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 
 from harness.agents.capabilities import AgentCapabilities
+from harness.agents.prompts import PromptComposer
 from harness.application.discovery import Discovery
 from harness.application.readable_export import ReadableExport
 
@@ -71,6 +72,8 @@ class Runtime:
         home_dir = config.home_dir if config.home_dir is not None else (config.data_dir / 'home')
         self.home = MarkdownHome(home_dir)
         self.home.bootstrap()
+        self.prompt_composer = PromptComposer(self.home)
+        self.prompt_composer.sync_system_prompt()
         self.markdown_search = MarkdownSearchIndex(self.store.db, self.home)
         self.chats = ChatSessions(self.store)
         self.chat_attachments = ChatAttachments(self.store)
@@ -440,7 +443,7 @@ class Runtime:
             self.resolve_chat_waiter(identifier)
         return self.chat_turns.get(identifier)
 
-    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, recalled_messages=None, diagnostic_run_id=None, research_stage=None, model_id=None, checkpoint=None, attempts=None):
+    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, recalled_messages=None, diagnostic_run_id=None, research_stage=None, model_id=None, checkpoint=None, attempts=None, prompt_mode=None, handoff=None):
         from harness.integrations.models import selected_config
         model_id = self.chat_turns.get(chat_turn_id)['modelId'] if chat_turn_id else (task or {}).get('modelId') or model_id or self.default_model
         run_config = selected_config(self.config, model_id)
@@ -562,15 +565,63 @@ class Runtime:
                 return await dashboard.call(name, arguments)
             return await mutate(name, arguments, lambda: dashboard.call(name, arguments))
 
-        capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
-            dashboard=dashboard_action if chat_turn_id in self.dashboards and not read_only and not no_tools else None,
-            read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence,
-            react_to_message=react_to_message if chat_turn_id and not read_only and not no_tools
-            and not title_scope['leaderId'] and not self.chat_turns.follower(chat_turn_id) else None)
         if research_stage:
             capabilities = AgentCapabilities(read_only=True, web_search=research_stage != 'answer',
                 research_stage=research_stage, max_turns=10, on_usage=on_usage,
                 on_usage_details=on_usage_details, on_evidence=on_evidence)
+        else:
+            effective_mode = prompt_mode or (
+                'background' if task
+                else ('thread' if title_scope and title_scope['sessionId'] != 'legacy' else 'main')
+            )
+            effective_handoff = handoff
+            if effective_handoff is None and task:
+                effective_handoff = {
+                    'origin': 'task',
+                    'taskId': task['id'],
+                    'kind': task.get('kind') or 'task',
+                    'parentId': task.get('parentId'),
+                }
+            tz_name = self.store.get_setting('timezone') or 'America/Toronto'
+            try:
+                active_goals = self.store.list_goals()
+            except Exception:
+                active_goals = ()
+            skills_catalog = ()
+            if hasattr(self.workspace, 'list_skills'):
+                try:
+                    listed_skills = await self.workspace.list_skills()
+                    if isinstance(listed_skills, list):
+                        skills_catalog = [
+                            {'name': item.get('name') or item.get('path')}
+                            for item in listed_skills if isinstance(item, dict)
+                        ]
+                except Exception:
+                    skills_catalog = ()
+            connectors_catalog = ()
+            if hasattr(self.mcp, 'status'):
+                try:
+                    mcp_items = await self.mcp.status()
+                    if isinstance(mcp_items, list):
+                        connectors_catalog = [
+                            {
+                                'id': item.get('id'),
+                                'name': item.get('name'),
+                                'connected': bool(item.get('connected')),
+                                'toolsCount': len(item.get('tools') or ()),
+                            }
+                            for item in mcp_items if isinstance(item, dict)
+                        ]
+                except Exception:
+                    connectors_catalog = ()
+            capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
+                dashboard=dashboard_action if chat_turn_id in self.dashboards and not read_only and not no_tools else None,
+                read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence,
+                react_to_message=react_to_message if chat_turn_id and not read_only and not no_tools
+                and not title_scope['leaderId'] and not self.chat_turns.follower(chat_turn_id) else None,
+                prompt_mode=effective_mode, timezone=tz_name, home=self.home,
+                goals=active_goals, skills_catalog=skills_catalog,
+                connectors_catalog=connectors_catalog, handoff=effective_handoff)
         if not read_only and not no_tools:
             context += '\nDISCOVERY GUIDANCE\n' + self.discovery.guidance()
         try:
