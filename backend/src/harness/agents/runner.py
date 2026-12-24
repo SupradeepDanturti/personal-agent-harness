@@ -121,15 +121,28 @@ async def run_assistant(config: Any, prompt: str, context: str,
     chatgpt = config.model.startswith("litellm:account/chatgpt-")
     if proxy:
         from dataclasses import replace
-        from harness.integrations.models import proxy_url, selected_config, account_transport, ACCOUNT_PREFIX
+        from harness.integrations.models import (
+            ACCOUNT_PREFIX,
+            NATIVE_BASE_URL,
+            account_transport,
+            native_account_transport,
+            proxy_url,
+            selected_config,
+        )
         selected_config(config, config.model)
         if not chatgpt:
             if caps.research_stage:
                 raise ValueError('Choose a connected ChatGPT model for hosted web research.')
             caps = replace(caps, web_search=False)
-        client_http = ModelClient(trust_env=False, follow_redirects=False,
-                                  transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None)
-        client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=proxy_url(config), max_retries=0,
+        if config.litellm_base_url == NATIVE_BASE_URL:
+            client_http = ModelClient(trust_env=False, follow_redirects=False,
+                                      transport=native_account_transport())
+            base_url = "http://localhost/v1"
+        else:
+            client_http = ModelClient(trust_env=False, follow_redirects=False,
+                                      transport=account_transport() if config.model.startswith(ACCOUNT_PREFIX) else None)
+            base_url = proxy_url(config)
+        client = AsyncOpenAI(api_key=config.litellm_api_key, base_url=base_url, max_retries=0,
                              http_client=client_http)
     else:
         options = dict(client_options or {})
