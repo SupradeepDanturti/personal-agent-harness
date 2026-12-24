@@ -1,8 +1,16 @@
+import os
 from pathlib import Path
 from dataclasses import replace
 from urllib.parse import urlsplit
 
 import httpx
+
+from harness.integrations.native_accounts import (
+    get_native_service,
+    native_accounts_enabled,
+    set_native_service_for_test,
+    validate_accounts_url,
+)
 
 
 DEFAULT_MODEL_ID = 'gpt-6-luna'
@@ -16,26 +24,42 @@ def account_transport():
     return httpx.AsyncHTTPTransport(uds=str(SOCKET), trust_env=False)
 
 
-async def manage_accounts(method, suffix, body):
-    if not SOCKET.is_socket():
-        if method == 'GET':
-            return dict(available=False, chatgpt=dict(connected=False, model=''), opencode=dict(connected=False, count=0))
-        raise ValueError('The account service is unavailable.')
-    args = {}
-    if method == 'POST':
-        action = body.get('action')
-        if action not in ('connect', 'disconnect', 'cancel') and not (suffix == '/chatgpt' and action == 'refresh'):
-            raise ValueError('Unknown account action.')
-        args['json'] = dict(action=action)
-        if action == 'connect' and (suffix == '/opencode' or 'model' in body):
-            field = 'key' if suffix == '/opencode' else 'model'
-            value = body.get(field)
-            if not isinstance(value, str) or not 0 < len(value.strip()) <= 2048:
-                raise ValueError('Enter the account details.')
-            args['json'][field] = value.strip()
+def _accounts_url():
+    raw = os.environ.get('HARNESS_ACCOUNTS_URL', '').strip()
+    if not raw:
+        return None
+    return validate_accounts_url(raw)
+
+
+def _parse_account_request(suffix, body):
+    action = body.get('action')
+    if action not in ('connect', 'disconnect', 'cancel') and not (suffix == '/chatgpt' and action == 'refresh'):
+        raise ValueError('Unknown account action.')
+    payload = dict(action=action)
+    if action == 'connect' and (suffix == '/opencode' or 'model' in body):
+        field = 'key' if suffix == '/opencode' else 'model'
+        value = body.get(field)
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= 2048:
+            raise ValueError('Enter the account details.')
+        payload[field] = value.strip()
+    return payload
+
+
+def _account_entry(alias):
+    for prefix, provider in (('opencode-go-', 'OpenCode Go'), ('opencode-credits-', 'OpenCode credits'), ('chatgpt-', 'ChatGPT')):
+        if alias.startswith(prefix):
+            return dict(id=ACCOUNT_PREFIX+alias, label=alias[len(prefix):], provider=provider, configured=True, supportsResearch=provider == 'ChatGPT')
+    return None
+
+
+async def _remote_accounts(method, suffix, body, base_url, transport=None):
+    args = {'json': _parse_account_request(suffix, body)} if method == 'POST' else {}
+    client_args = dict(timeout=45, trust_env=False, follow_redirects=False)
+    if transport is not None:
+        client_args['transport'] = transport
     try:
-        async with httpx.AsyncClient(transport=account_transport(), timeout=45, trust_env=False) as client:
-            response = await client.request(method, LOCAL+'/accounts'+suffix, **args)
+        async with httpx.AsyncClient(**client_args) as client:
+            response = await client.request(method, base_url + '/accounts' + suffix, **args)
             data = response.json()
     except Exception:
         raise ValueError('The account service is unavailable. Try again.') from None
@@ -44,16 +68,70 @@ async def manage_accounts(method, suffix, body):
     return data
 
 
+async def manage_accounts(method, suffix, body):
+    if SOCKET.is_socket():
+        return await _remote_accounts(method, suffix, body, LOCAL, transport=account_transport())
+    loopback = _accounts_url()
+    if loopback:
+        return await _remote_accounts(method, suffix, body, loopback)
+    if native_accounts_enabled():
+        service = get_native_service()
+        if method == 'GET':
+            return service.status()
+        payload = _parse_account_request(suffix, body)
+        action = payload['action']
+        if suffix == '/opencode':
+            if action == 'connect':
+                return await service.connect_opencode(payload.get('key'))
+            if action == 'disconnect':
+                return service.disconnect_opencode()
+            raise ValueError('Unknown account action.')
+        if suffix == '/chatgpt':
+            if action == 'connect':
+                return await service.connect(payload.get('model', 'gpt-6.1-sol'))
+            if action == 'cancel':
+                return await service.cancel()
+            if action == 'disconnect':
+                return await service.disconnect()
+            if action == 'refresh':
+                await service.model_ids(refresh=True)
+                return service.status()
+        raise ValueError('Unknown account provider.')
+    if method == 'GET':
+        return dict(available=False, chatgpt=dict(connected=False, model=''), opencode=dict(connected=False, count=0))
+    raise ValueError('The account service is unavailable.')
+
+
 async def account_models():
-    async with httpx.AsyncClient(transport=account_transport(), timeout=15, trust_env=False) as client:
-        result = await client.get(LOCAL+'/v1/models')
-        result.raise_for_status()
-        for entry in result.json()['data']:
-            alias = entry['id']
-            for prefix, provider in (('opencode-go-', 'OpenCode Go'), ('opencode-credits-', 'OpenCode credits'), ('chatgpt-', 'ChatGPT')):
-                if alias.startswith(prefix):
-                    yield dict(id=ACCOUNT_PREFIX+alias, label=alias[len(prefix):], provider=provider, configured=True, supportsResearch=provider == 'ChatGPT')
-                    break
+    if SOCKET.is_socket():
+        async with httpx.AsyncClient(transport=account_transport(), timeout=15, trust_env=False) as client:
+            result = await client.get(LOCAL+'/v1/models')
+            result.raise_for_status()
+            for entry in result.json()['data']:
+                item = _account_entry(entry['id'])
+                if item:
+                    yield item
+        return
+    loopback = _accounts_url()
+    if loopback:
+        async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
+            result = await client.get(loopback+'/v1/models')
+            result.raise_for_status()
+            for entry in result.json()['data']:
+                item = _account_entry(entry['id'])
+                if item:
+                    yield item
+        return
+    if native_accounts_enabled():
+        service = get_native_service()
+        for alias in service.opencode_models():
+            item = _account_entry('opencode-' + alias)
+            if item:
+                yield item
+        for slug in await service.model_ids():
+            item = _account_entry('chatgpt-' + slug)
+            if item:
+                yield item
 
 
 def proxy_url(config):
@@ -72,9 +150,14 @@ def selected_config(config, model_id):
     if not isinstance(model_id, str) or not model_id.startswith('litellm:') or not model_id[8:] or len(model_id) > 300:
         raise ValueError('Unknown model ID')
     if model_id.startswith(ACCOUNT_PREFIX):
-        if not SOCKET.is_socket():
-            raise ValueError('The account service is unavailable.')
-        return replace(config, model=model_id, litellm_api_key='local-socket', litellm_base_url=LOCAL+'/v1')
+        if SOCKET.is_socket():
+            return replace(config, model=model_id, litellm_api_key='local-socket', litellm_base_url=LOCAL+'/v1')
+        loopback = _accounts_url()
+        if loopback:
+            return replace(config, model=model_id, litellm_api_key='local-loopback', litellm_base_url=loopback+'/v1')
+        if native_accounts_enabled():
+            return replace(config, model=model_id, litellm_api_key='native-account', litellm_base_url='native://model-accounts/v1')
+        raise ValueError('The account service is unavailable.')
     if not config.litellm_base_url or not config.litellm_api_key:
         raise ValueError('Configure LITELLM_BASE_URL and LITELLM_API_KEY')
     proxy_url(config)
@@ -83,7 +166,7 @@ def selected_config(config, model_id):
 
 async def catalog(config):
     models = [dict(id=DEFAULT_MODEL_ID, label=DEFAULT_MODEL_ID, provider='OpenAI', configured=bool(config.api_key), supportsResearch=True)]
-    if SOCKET.is_socket():
+    if SOCKET.is_socket() or _accounts_url() or native_accounts_enabled():
         try:
             models.extend([entry async for entry in account_models()])
         except Exception:
