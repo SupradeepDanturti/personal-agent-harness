@@ -1,0 +1,9 @@
+name: local_calendar
+description: Read calendar windows and prepare safe event creation proposals.
+triggers:
+  - calendar
+  - availability
+  - schedule event
+version: "1.0.0"
+skill_improvement:
+  managed: false

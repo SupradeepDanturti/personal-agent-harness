@@ -76,6 +76,14 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.markdown_search.search(query.get('q', ''), prefix=query.get('prefix', ''), limit=int(query.get('limit', 10))))
             if route == '/home/file':
                 return JSONResponse(runtime.home.read_file(query.get('path', '')))
+            if route == '/skills/catalog':
+                return JSONResponse({'catalog': runtime.skills_registry.catalog(), 'entries': runtime.skills_registry.catalog_entries()})
+            if route == '/connectors/catalog':
+                return JSONResponse({'catalog': runtime.connectors_registry.catalog(), 'entries': runtime.connectors_registry.catalog_entries()})
+            if route == '/skills/doc':
+                return JSONResponse(runtime.skills_registry.load(query.get('name', ''), query.get('reference') or None))
+            if route == '/connectors/doc':
+                return JSONResponse(runtime.connectors_registry.load(query.get('name', ''), query.get('reference') or None))
             if route == '/history/index': return JSONResponse(runtime.history_index.status())
             if route == '/people': return JSONResponse(runtime.people.list(query.get('query','')))
             if re.fullmatch(r'/people/[^/]+/lineage',route): return JSONResponse({'lineage':runtime.people.lineage(id_)})

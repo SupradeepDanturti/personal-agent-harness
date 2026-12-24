@@ -11,7 +11,7 @@ OPERATIONS = (
     "browser_read", "memory_search", "goals", "spaces", "chat_title", "files", "skills", "gmail_read",
     "calendar_read", "propose_action", "delegate", "workflow", "notify",
     "schedule_cron", "complete_goal_step", "discovery",
-    "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "home_search", "home_files", "mcp_list", "mcp_read", "workflow_templates", "tasks_read",
+    "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "home_search", "home_files", "skills_registry", "connectors_registry", "mcp_list", "mcp_read", "workflow_templates", "tasks_read",
 )
 
 
@@ -95,6 +95,9 @@ def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any
             "provider actions: slack channels|history (exact conversation ID); mastodon home; shopify products; homeassistant states (exact entityId). "
             "files:{action:list|read|write,path?,content?}; skills:{action:list|read,name?}; "
             "home_search:{query,prefix?,limit?}; home_files:{action:list|read|write,path?,content?,prefix?,suffix?}; "
+            "skills_registry:{action:catalog|list|read|save|delete,name?,reference?,content?,description?,triggers?,version?,managed?,metadata?,references?}; "
+            "connectors_registry:{action:catalog|list|read|save|delete,name?,reference?,content?,description?,triggers?,version?,managed?,metadata?,references?}; "
+            "Bundled skill and connector entries are read-only; load full docs and references only on demand. "
             "gmail_read:{action:search|read,query?,id?}; calendar_read:{start,end}; "
             "sheets_read:{action:list|search|tabs|read,id?,query?,pageToken?,offset?,range?}. Use registered IDs or fresh search handles, never guess a Google ID. "
             "Search requires owner-enabled discovery. Whole-sheet handles need a tab-qualified rectangle, max100 rows/20 columns/1000 cells. Saved range grants cannot be broadened. "
@@ -116,7 +119,7 @@ def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any
         async def operation_tool(
             operation: Literal["browser_read", "memory_search", "goals", "spaces", "chat_title", "files", "skills", "gmail_read",
                                "calendar_read", "propose_action", "delegate", "workflow", "notify",
-                               "schedule_cron", "complete_goal_step", "discovery", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "home_search", "home_files", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read"],
+                               "schedule_cron", "complete_goal_step", "discovery", "history_search", "people_search", "provider_read", "sheets_read", "recall_search", "recall_read", "home_search", "home_files", "skills_registry", "connectors_registry", "mcp_list", "mcp_read", "workflow_templates", "memory_documents", "tasks_read"],
             argumentsJson: str,
         ) -> Any:
             if len(argumentsJson) > 16000:

@@ -1,0 +1,9 @@
+name: meeting_notes
+description: Turn raw notes or transcripts into structured decisions and action items.
+triggers:
+  - meeting notes
+  - recap meeting
+  - action items
+version: "1.0.0"
+skill_improvement:
+  managed: false

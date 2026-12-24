@@ -20,6 +20,8 @@ from harness.integrations.google import GoogleConnector
 from harness.integrations.google_sheets import GoogleSheets
 from harness.knowledge.memory import build_context, build_context_packet, sync_memory_files
 from harness.knowledge.markdown_search import MarkdownSearchIndex
+from harness.knowledge.skills_registry import DEFAULT_BUNDLED_SKILLS_DIR, SkillsRegistry
+from harness.knowledge.connectors_registry import DEFAULT_BUNDLED_CONNECTORS_DIR, ConnectorsRegistry
 from harness.knowledge.recall import RecallIndex
 from harness.scheduling.proactivity import select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
@@ -70,10 +72,16 @@ class Runtime:
         self.sheets = GoogleSheets(self.store, self.google)
         self.workspace = workspace or WorkspaceService(config.data_dir / 'workspace', docker_enabled=config.docker_enabled, docker_image=config.docker_image)
         home_dir = config.home_dir if config.home_dir is not None else (config.data_dir / 'home')
-        self.home = MarkdownHome(home_dir)
+        self.home = MarkdownHome(
+            home_dir,
+            skills_dir=DEFAULT_BUNDLED_SKILLS_DIR,
+            connectors_dir=DEFAULT_BUNDLED_CONNECTORS_DIR,
+        )
         self.home.bootstrap()
         self.prompt_composer = PromptComposer(self.home)
         self.prompt_composer.sync_system_prompt()
+        self.skills_registry = SkillsRegistry(self.home.root, bundled_dir=DEFAULT_BUNDLED_SKILLS_DIR)
+        self.connectors_registry = ConnectorsRegistry(self.home.root, bundled_dir=DEFAULT_BUNDLED_CONNECTORS_DIR)
         self.markdown_search = MarkdownSearchIndex(self.store.db, self.home)
         self.chats = ChatSessions(self.store)
         self.chat_attachments = ChatAttachments(self.store)
@@ -538,7 +546,7 @@ class Runtime:
             async def dispatch():
                 return await self.operate(operation, args, task, read_only, run_receipt={**receipt, **({'sourceMessageId': title_scope['userMessageId'], 'sourceSessionId': title_scope['sessionId'], 'titleRevision': title_revision} if title_scope else {})})
             reading = operation in READ_ONLY or (
-                operation in ('files', 'home_files', 'memory_documents', 'spaces', 'goals') and args.get('action') in ('list', 'read'))
+                operation in ('files', 'home_files', 'memory_documents', 'spaces', 'goals', 'skills_registry', 'connectors_registry') and args.get('action') in ('catalog', 'list', 'read'))
             output = await dispatch() if reading or not chat_turn_id else await mutate(operation, args, dispatch)
             if recalled_messages is not None and operation == 'history_search':
                 recalled_messages.update(source['id'] for source in output['messages'])
@@ -654,6 +662,36 @@ class Runtime:
         if (path=='memory' or path.startswith('memory/')) and self.store.get_setting('memoryProjectionStale'):
             raise ValueError('Managed memory files are stale; refresh the memory projection first')
 
+    def _operate_registry(self, registry, operation, args, task_id):
+        action = args.get('action')
+        if action == 'catalog':
+            return {'catalog': registry.catalog(), 'entries': registry.catalog_entries()}
+        if action == 'list':
+            return {'entries': registry.list_entries()}
+        if action == 'read':
+            reference = text(args.get('reference')) or None
+            return registry.load(text(args.get('name')), reference)
+        if action == 'save':
+            if 'managed' in args and not isinstance(args['managed'], bool):
+                raise ValueError('managed must be a boolean')
+            result = registry.save_custom(
+                text(args.get('name')),
+                text(args.get('content')),
+                description=text(args.get('description')),
+                triggers=args.get('triggers'),
+                version=text(args.get('version'), '1.0.0'),
+                managed=args.get('managed', False),
+                metadata=args.get('metadata'),
+                references=args.get('references'),
+            )
+            self.store.append_event(f'{operation}.saved', {'name': result['name'], 'managed': result['managed']}, task_id)
+            return result
+        if action == 'delete':
+            result = registry.delete_custom(text(args.get('name')))
+            self.store.append_event(f'{operation}.deleted', {'name': result['name']}, task_id)
+            return result
+        raise ValueError('Unknown registry action')
+
     def create_schedule(self, body):
         timezone = text(body.get('timezone'), self.store.get_setting('timezone') or 'America/Toronto')
         ZoneInfo(timezone)
@@ -682,7 +720,7 @@ class Runtime:
             raise ValueError('This reflection/subtask is read-only')
         if operation=='memory_documents' and args.get('action')=='save' and task and task.get('parentId'):
             raise ValueError('Specialists cannot modify memory documents')
-        if read_only and operation not in READ_ONLY and not (operation in ('files','home_files','memory_documents') and args.get('action') in ('list', 'read')):
+        if read_only and operation not in READ_ONLY and not (operation in ('files','home_files','memory_documents','skills_registry','connectors_registry') and args.get('action') in ('catalog', 'list', 'read')):
             raise ValueError('This reflection/subtask is read-only')
         task_id = task['id'] if task else None
         run_receipt = run_receipt or {}
@@ -823,6 +861,10 @@ class Runtime:
             self.check_memory_file(path)
             return {'entries': await self.workspace.list(path)}
         if operation == 'skills': return await self.workspace.read_skill(text(args.get('name'))) if action == 'read' else {'skills': await self.workspace.list_skills()}
+        if operation == 'skills_registry':
+            return self._operate_registry(self.skills_registry, 'skills_registry', args, task_id)
+        if operation == 'connectors_registry':
+            return self._operate_registry(self.connectors_registry, 'connectors_registry', args, task_id)
         if operation == 'gmail_read': return await self.google.read_mail(text(args.get('id'))) if action == 'read' else await self.google.list_mail(text(args.get('query')), 10)
         if operation == 'calendar_read': return await self.google.list_events(text(args.get('start')), text(args.get('end')))
         if operation == 'sheets_read':
