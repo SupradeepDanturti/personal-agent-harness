@@ -23,7 +23,7 @@ from harness.knowledge.markdown_search import MarkdownSearchIndex
 from harness.knowledge.skills_registry import DEFAULT_BUNDLED_SKILLS_DIR, SkillsRegistry
 from harness.knowledge.connectors_registry import DEFAULT_BUNDLED_CONNECTORS_DIR, ConnectorsRegistry
 from harness.knowledge.recall import RecallIndex
-from harness.scheduling.proactivity import select_update
+from harness.scheduling.proactivity import ProactiveEngine, select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
 from harness.scheduling.nightly_dreams import MAX_ATTEMPTS as DREAM_MAX_ATTEMPTS, SCHEDULE_ID as DREAM_SCHEDULE_ID, NightlyDreams
 from harness.scheduling.self_improvement import SCHEDULE_PREFIX as SELF_IMPROVEMENT_PREFIX, SelfImprovementManager
@@ -95,6 +95,7 @@ class Runtime:
         self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
         self.self_improvement = SelfImprovementManager(self.store, self.home)
+        self.proactive = ProactiveEngine(self.store, self.home)
         self.templates = WorkflowTemplates(self.store)
         self.playbooks = PlaybookCatalog()
         self.plans = PlanManager(self.store, self.config)
