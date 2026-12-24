@@ -135,7 +135,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(event)
             if route == '/notifications':
                 return JSONResponse({'notifications': runtime.nightly_dreams.notifications()})
-            for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('events', runtime.store.list_events)]:
+            if route == '/hooks':
+                return JSONResponse({'hooks': runtime.hooks.list(goal_id=query.get('goalId'), status=query.get('status'))})
+            if route == '/schedules':
+                return JSONResponse({'schedules': runtime.store.list_schedules(goal_id=query.get('goalId'))})
+            for name, getter in [('goals', runtime.store.list_goals), ('events', runtime.store.list_events)]:
                 if route == '/' + name: return JSONResponse({name: getter()})
             if route == '/connections': return JSONResponse({'google': await runtime.google.status(), 'providers':await runtime.providers.status()})
             if route == '/google/sheets': return JSONResponse(await runtime.sheets.list())
@@ -167,7 +171,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 decision_filter = query.get('decision') or None
                 return JSONResponse({'handoffs': runtime.proactive.list_decisions(limit=limit, decision=decision_filter)})
         if method == 'POST':
-            if route in ('/tasks','/workflows','/schedules','/hooks') or re.fullmatch(r'/goals/[^/]+/run', route):
+            if route in ('/tasks','/workflows','/schedules') or (route == '/hooks' and 'eventId' in body) or re.fullmatch(r'/goals/[^/]+/run', route):
                 job_model = body.get('modelId', runtime.default_model)
                 if job_model != runtime.config.model:
                     await runtime.validate_model(job_model)
@@ -351,9 +355,20 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 memory = runtime.store.save_memory(dict(text=text(body.get('text')), source=f'dream:{task_id}:user-approved', sourceIds=snapshot['sourceMessageIds'] or [task_id], provenance='explicit', expectedRevision=snapshot['revision']))
                 await runtime.project_memory(); return JSONResponse(memory, 201)
             if route == '/hooks':
-                key = text(body.get('eventId'))
-                if not re.fullmatch(r'[\w.-]{1,100}', key, flags=re.ASCII): raise ValueError('A stable eventId is required')
-                return JSONResponse(runtime.store.create_task(dict(id=f'hook-{key}', modelId=job_model, prompt=text(body.get('prompt')), kind='task')), 202)
+                if 'eventId' in body:
+                    key = text(body.get('eventId'))
+                    if not re.fullmatch(r'[\w.-]{1,100}', key, flags=re.ASCII): raise ValueError('A stable eventId is required')
+                    return JSONResponse(runtime.store.create_task(dict(id=f'hook-{key}', modelId=job_model, prompt=text(body.get('prompt')), kind='task')), 202)
+                return JSONResponse(runtime.hooks.create(body), 201)
+            hook_match = re.fullmatch(r'/hooks/([^/]+)/(dry-run|enable|disable)', route)
+            if hook_match:
+                hook_id, hook_action = hook_match.groups()
+                if hook_action == 'dry-run':
+                    probe = body.get('probeResult', body.get('observedText', ''))
+                    return JSONResponse(runtime.hooks.dry_run(hook_id, text(probe)))
+                if hook_action == 'enable':
+                    return JSONResponse(runtime.hooks.enable(hook_id))
+                return JSONResponse(runtime.hooks.disable(hook_id))
         if method == 'PATCH':
             if re.fullmatch(r'/chat-sessions/[^/]+',route):
                 if body.get('archived') is True and runtime.chat_turns.has_active(id_):
@@ -372,6 +387,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/goals/[^/]+', route):
                 if 'steps' in body and any(s.get('status')=='completed' for s in runtime.steps(body['steps'])): raise ValueError('Step completion requires supporting evidence')
                 return JSONResponse(runtime.store.update_goal(id_,body))
+            if re.fullmatch(r'/hooks/[^/]+', route):
+                return JSONResponse(runtime.hooks.update(id_,body))
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
             attachment_match = re.fullmatch(r'/chat-sessions/([^/]+)/attachments/([^/]+)', route)
@@ -395,6 +412,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 runtime.store.db.execute('DELETE FROM people_edges WHERE id=?',(parts[3],)); return JSONResponse({'deleted':True})
             if re.fullmatch(r'/connections/(slack|mastodon|shopify|homeassistant)',route): return JSONResponse(await runtime.providers.disconnect(id_))
             if re.fullmatch(r'/memories/[^/]+', route): return JSONResponse(await runtime.forget(id_))
+            if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.delete_goal(id_))
+            if re.fullmatch(r'/hooks/[^/]+', route): return JSONResponse(runtime.hooks.delete(id_))
             if re.fullmatch(r'/schedules/[^/]+', route):
                 if id_ == DREAM_SCHEDULE_ID:
                     runtime.nightly_dreams.configure({'nightlyDreamEnabled': False})

@@ -92,6 +92,7 @@ class LocalStore:
             CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,definition TEXT NOT NULL,created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS job_models(kind TEXT NOT NULL,job_id TEXT NOT NULL,model_id TEXT,PRIMARY KEY(kind,job_id));
             CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,prompt TEXT NOT NULL,next_run_at INTEGER NOT NULL,interval_seconds INTEGER,cron TEXT,timezone TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS schedule_metadata(schedule_id TEXT PRIMARY KEY,goal_id TEXT,owner TEXT,stop_condition TEXT,destination TEXT,stopped_reason TEXT,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,task_id TEXT,kind TEXT NOT NULL,payload TEXT NOT NULL,summary TEXT NOT NULL,digest TEXT NOT NULL,status TEXT NOT NULL,expires_at INTEGER NOT NULL,result TEXT,error TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS approval_preflight(approval_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,task_id TEXT,dedupe_key TEXT UNIQUE,read_at INTEGER,created_at INTEGER NOT NULL);
@@ -99,7 +100,7 @@ class LocalStore:
             CREATE TABLE IF NOT EXISTS usage(run_id TEXT PRIMARY KEY,day TEXT NOT NULL,reserved_tokens INTEGER NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
             CREATE INDEX IF NOT EXISTS idx_approvals_task_status ON approvals(task_id,status);
-            CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
+            CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status,created_at); CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status,next_run_at); CREATE INDEX IF NOT EXISTS idx_schedule_metadata_goal ON schedule_metadata(goal_id); CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);''')
             initialize_sessions(self.db)
             initialize_chat_turns(self.db)
             initialize_chat_attachments(self.db)
@@ -419,16 +420,51 @@ class LocalStore:
         if interval is not None and (not isinstance(interval,int) or interval<60): raise ValueError('Schedule interval must be at least 60 seconds')
         if input.get('cron') and interval is not None: raise ValueError('Choose cron or interval, not both')
         from zoneinfo import ZoneInfo
-        ZoneInfo(input.get('timezone','UTC')); self.db.execute("INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,next_run_at=excluded.next_run_at,interval_seconds=excluded.interval_seconds,cron=excluded.cron,timezone=excluded.timezone,kind=excluded.kind,status='active',updated_at=excluded.updated_at",(id,_req(input['prompt'],'Schedule prompt'),nxt,interval,input.get('cron'),input.get('timezone','UTC'),input.get('kind','task'),'active',now,now)); self._save_job_model('schedule',id,input.get('modelId')); return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
-    def _schedule(self,r): return dict(modelId=self._job_model('schedule',r['id']),id=r['id'],prompt=r['prompt'],nextRunAt=r['next_run_at'],intervalSeconds=r['interval_seconds'],cron=r['cron'],timezone=r['timezone'],kind=r['kind'],status=r['status'],createdAt=r['created_at'],updatedAt=r['updated_at'])
-    def list_schedules(self): return [self._schedule(r) for r in self._rows('SELECT * FROM schedules ORDER BY next_run_at')]
+        ZoneInfo(input.get('timezone','UTC')); self.db.execute("INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,next_run_at=excluded.next_run_at,interval_seconds=excluded.interval_seconds,cron=excluded.cron,timezone=excluded.timezone,kind=excluded.kind,status='active',updated_at=excluded.updated_at",(id,_req(input['prompt'],'Schedule prompt'),nxt,interval,input.get('cron'),input.get('timezone','UTC'),input.get('kind','task'),'active',now,now)); self._save_job_model('schedule',id,input.get('modelId'))
+        if any(k in input for k in ('goalId','goal_id','owner','stopCondition','stop_condition','destination','stoppedReason','stopped_reason')):
+            self.save_schedule_metadata(id,input)
+        return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
+    def get_schedule_metadata(self,schedule_id):
+        r=self.db.execute('SELECT * FROM schedule_metadata WHERE schedule_id=?',(schedule_id,)).fetchone()
+        if not r:
+            return dict(goalId=None,owner=None,stopCondition=None,destination=None,stoppedReason=None)
+        return dict(goalId=r['goal_id'],owner=r['owner'],stopCondition=r['stop_condition'],destination=r['destination'],stoppedReason=r['stopped_reason'])
+    def save_schedule_metadata(self,schedule_id,metadata):
+        existing=self.get_schedule_metadata(schedule_id)
+        def pick(camel,snake):
+            if camel in metadata: return metadata[camel]
+            if snake in metadata: return metadata[snake]
+            return existing[camel]
+        vals=[]
+        for camel,snake,maxlen in (('goalId','goal_id',200),('owner','owner',200),('stopCondition','stop_condition',1000),('destination','destination',500),('stoppedReason','stopped_reason',1000)):
+            val=pick(camel,snake)
+            if val is not None:
+                if not isinstance(val,str) or len(val)>maxlen: raise ValueError(f'Invalid schedule {camel}')
+                val=val.strip() or None
+            vals.append(val)
+        self.db.execute('INSERT INTO schedule_metadata VALUES (?,?,?,?,?,?,?) ON CONFLICT(schedule_id) DO UPDATE SET goal_id=excluded.goal_id,owner=excluded.owner,stop_condition=excluded.stop_condition,destination=excluded.destination,stopped_reason=excluded.stopped_reason,updated_at=excluded.updated_at',(schedule_id,*vals,_now()))
+        return self.get_schedule_metadata(schedule_id)
+    def _schedule(self,r):
+        meta=self.get_schedule_metadata(r['id'])
+        return dict(modelId=self._job_model('schedule',r['id']),id=r['id'],prompt=r['prompt'],nextRunAt=r['next_run_at'],intervalSeconds=r['interval_seconds'],cron=r['cron'],timezone=r['timezone'],kind=r['kind'],status=r['status'],createdAt=r['created_at'],updatedAt=r['updated_at'],**meta)
+    def list_schedules(self,goal_id=None):
+        if goal_id is not None:
+            return [self._schedule(r) for r in self._rows('SELECT s.* FROM schedules s JOIN schedule_metadata m ON m.schedule_id=s.id WHERE m.goal_id=? ORDER BY s.next_run_at',goal_id)]
+        return [self._schedule(r) for r in self._rows('SELECT * FROM schedules ORDER BY next_run_at')]
     def update_schedule(self,id,patch):
         r=self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone()
         if not r: raise ValueError('Schedule not found')
-        n={**self._schedule(r),**patch}; self.db.execute('UPDATE schedules SET next_run_at=?,status=?,updated_at=? WHERE id=?',(n['nextRunAt'],n['status'],_now(),id)); return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
+        n={**self._schedule(r),**patch}; self.db.execute('UPDATE schedules SET next_run_at=?,status=?,updated_at=? WHERE id=?',(n['nextRunAt'],n['status'],_now(),id))
+        if any(k in patch for k in ('goalId','goal_id','owner','stopCondition','stop_condition','destination','stoppedReason','stopped_reason')):
+            self.save_schedule_metadata(id,patch)
+        return self._schedule(self.db.execute('SELECT * FROM schedules WHERE id=?',(id,)).fetchone())
     def delete_schedule(self,id):
         self.db.execute('DELETE FROM schedules WHERE id=?',(id,))
+        self.db.execute('DELETE FROM schedule_metadata WHERE schedule_id=?',(id,))
         self.db.execute("DELETE FROM job_models WHERE kind='schedule' AND job_id=?",(id,))
+    def evaluate_stop_condition(self,schedule_id,observed_text='',*,context=None,predicate=None,now=None):
+        from harness.scheduling.hooks import evaluate_stop_condition as _eval
+        return _eval(self,schedule_id,observed_text,context=context,predicate=predicate,now=now)
     def dispatch_occurrence(self,schedule_id,now,next_run_at):
         def work():
             r=self.db.execute('SELECT * FROM schedules WHERE id=?',(schedule_id,)).fetchone()
@@ -629,6 +665,21 @@ class LocalStore:
             GoalDetails(self).save(id,patch)
             self.db.execute('UPDATE goals SET title=?,description=?,status=?,steps=?,updated_at=? WHERE id=?',(n['title'],n['description'],n['status'],canonical_json(n['steps']),_now(),id))
             return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())
+        return self._tx(work)
+    def delete_goal(self,id):
+        def work():
+            if not self.db.execute('SELECT 1 FROM goals WHERE id=?',(id,)).fetchone():
+                raise ValueError('Goal not found')
+            schedule_ids=[r['schedule_id'] for r in self._rows('SELECT schedule_id FROM schedule_metadata WHERE goal_id=?',id)]
+            removed_pending=0
+            for sid in schedule_ids:
+                prefix=f'schedule-{sid}-'
+                removed_pending+=self.db.execute("DELETE FROM tasks WHERE status='queued' AND substr(id,1,?)=?",(len(prefix),prefix)).rowcount
+                self.delete_schedule(sid)
+            removed_pending+=self.db.execute("DELETE FROM tasks WHERE status='queued' AND goal_id=?",(id,)).rowcount
+            self.db.execute('DELETE FROM goal_details WHERE goal_id=?',(id,))
+            self.db.execute('DELETE FROM goals WHERE id=?',(id,))
+            return dict(deleted=True,id=id,deletedSchedules=schedule_ids,removedPendingTasks=removed_pending)
         return self._tx(work)
     def _validate_steps(self,steps):
         if not isinstance(steps,list) or len(steps)>100: raise ValueError('Invalid goal steps')
