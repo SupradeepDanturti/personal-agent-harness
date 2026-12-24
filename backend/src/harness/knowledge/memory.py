@@ -5,7 +5,7 @@ import os
 import re
 
 
-async def sync_memory_files(store, workspace, document_cache=None):
+async def sync_memory_files(store, workspace, document_cache=None, home=None):
     from harness.knowledge.documents import MemoryDocuments
 
     def snapshot():
@@ -92,7 +92,64 @@ async def sync_memory_files(store, workspace, document_cache=None):
             store.set_setting('managedDocumentFiles', list(inputs))
         document_cache.clear()
         document_cache.update(next_cache)
+    if home is not None:
+        mirror_people_index(store, home)
+        mirror_daily_notes(store, home)
     return report
+
+
+def mirror_people_index(store, home):
+    """Append missing person references to memory/people/INDEX.md without overwriting curated prose."""
+    memories = [m for m in store.list_memories() if m['kind'] == 'person']
+    if not memories:
+        return
+    rel_path = 'memory/people/INDEX.md'
+    try:
+        existing = home.read_file(rel_path)['content']
+    except FileNotFoundError:
+        existing = '# People Index\n\nOverview of people referenced across conversations and memory notes.\n'
+    additions = []
+    for person in memories:
+        marker = f"({person['id']})"
+        if marker in existing:
+            continue
+        summary = ' '.join(person['text'].split())[:200]
+        additions.append(f"- {summary} {marker}")
+    if additions:
+        updated = existing.rstrip() + '\n\n' + '\n'.join(additions) + '\n'
+        home.write_file(rel_path, updated)
+
+
+def mirror_daily_notes(store, home):
+    """Append missing retained conversation excerpts to memory/YYYY-MM-DD.md without overwriting notes."""
+    messages = store.list_messages(1000, for_agent=True)
+    if not messages:
+        return
+    grouped = {}
+    for message in messages:
+        day = datetime.fromtimestamp(message['createdAt'] / 1000, timezone.utc).date().isoformat()
+        grouped.setdefault(day, []).append(message)
+    for day, items in grouped.items():
+        rel_path = f'memory/{day}.md'
+        try:
+            existing = home.read_file(rel_path)['content']
+        except FileNotFoundError:
+            existing = f'# Daily Notes: {day}\n'
+        additions = []
+        for message in items:
+            marker = f"message:{message['id']}"
+            if marker in existing:
+                continue
+            body = message['content'][:4000].strip() or '(empty)'
+            additions.append(f"\n## {message['role']} - {message['id']}\n\n{body}\n\nSource: {marker}")
+            existing += f"\n{marker}\n"
+        if additions:
+            base = existing.split('\nmessage:')[0].rstrip()
+            try:
+                original = home.read_file(rel_path)['content'].rstrip()
+            except FileNotFoundError:
+                original = f'# Daily Notes: {day}'
+            home.write_file(rel_path, original + '\n' + '\n'.join(additions) + '\n')
 
 
 CONTEXT_CHARACTER_LIMIT = 12000

@@ -32,10 +32,15 @@ class Config:
     allowed_hosts: tuple[str, ...] = ()
     mcp_trusted_loopback_urls: tuple[str, ...] = ()
     database_dir: Path | None = None
+    home_dir: Path | None = None
 
     @property
     def database_path(self) -> Path:
         return (self.database_dir or self.data_dir) / 'assistant.sqlite'
+
+    @property
+    def resolved_home_dir(self) -> Path:
+        return (self.home_dir or (self.data_dir / 'home')).resolve()
 
     @property
     def listen_host(self) -> str:
@@ -86,10 +91,14 @@ def load_config(root: Path | str | None = None) -> Config:
     allowed_hosts = container_hosts(get('HARNESS_ALLOWED_HOSTS'))
     if allowed_hosts and container_mode != 'true':
         raise ValueError('HARNESS_ALLOWED_HOSTS requires CONTAINER_MODE=true')
+    data_dir = (root / get('ASSISTANT_DATA_DIR', '.assistant')).resolve()
+    home_setting = get('HARNESS_HOME_DIR')
+    home_dir = (root / home_setting).resolve() if home_setting else (data_dir / 'home').resolve()
     return Config(serve_frontend=get('SERVE_FRONTEND', 'true').lower() == 'true',
                   frontend_dir=(root / get('FRONTEND_DIST_DIR', 'frontend/dist')).resolve(),
-                  root=root, data_dir=(root / get('ASSISTANT_DATA_DIR', '.assistant')).resolve(), port=port,
+                  root=root, data_dir=data_dir, port=port,
                   database_dir=(root / get('ASSISTANT_DATABASE_DIR')).resolve() if get('ASSISTANT_DATABASE_DIR') else None,
+                  home_dir=home_dir,
                   token=get('HARNESS_TOKEN'), api_key=get('OPENAI_API_KEY'),
                   litellm_base_url=get('LITELLM_BASE_URL'), litellm_api_key=get('LITELLM_API_KEY'),
                   google_client_id=get('GOOGLE_CLIENT_ID'), google_client_secret=get('GOOGLE_CLIENT_SECRET'),
