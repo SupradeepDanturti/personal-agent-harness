@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from harness.api.routes import dispatch
 from harness.application.runtime import Runtime
@@ -245,18 +246,13 @@ class MarkdownHomeRuntimeAndApiTests(OfflineAsyncCase):
         self.tmp.cleanup()
 
     async def test_config_home_dir_env_override_and_default(self):
-        cfg_default = load_config(self.root)
-        self.assertEqual(cfg_default.home_dir, (self.root / ".assistant" / "home").resolve())
-        previous = os.environ.get("HARNESS_HOME_DIR")
-        os.environ["HARNESS_HOME_DIR"] = "my-home"
-        try:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HARNESS_HOME_DIR", None)
+            cfg_default = load_config(self.root)
+            self.assertEqual(cfg_default.home_dir, (cfg_default.data_dir / "home").resolve())
+            os.environ["HARNESS_HOME_DIR"] = "my-home"
             cfg_override = load_config(self.root)
             self.assertEqual(cfg_override.home_dir, (self.root / "my-home").resolve())
-        finally:
-            if previous is None:
-                os.environ.pop("HARNESS_HOME_DIR", None)
-            else:
-                os.environ["HARNESS_HOME_DIR"] = previous
 
     async def test_runtime_operations_and_read_only_gating(self):
         written = await self.runtime.operate(
