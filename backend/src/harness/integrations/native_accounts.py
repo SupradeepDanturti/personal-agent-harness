@@ -2,12 +2,15 @@ import asyncio
 import base64
 import ctypes
 from ctypes import wintypes
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
@@ -15,8 +18,13 @@ import httpx
 DEVICE_CODE_URL = "https://auth.openai.com/api/accounts/deviceauth/usercode"
 DEVICE_TOKEN_URL = "https://auth.openai.com/api/accounts/deviceauth/token"
 OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
+OAUTH_AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize"
 DEVICE_VERIFY_URL = "https://auth.openai.com/codex/device"
 OAUTH_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
+BROWSER_CALLBACK_HOST = "127.0.0.1"
+BROWSER_CALLBACK_PORT = 1455
+BROWSER_CALLBACK_PATH = "/auth/callback"
+BROWSER_OAUTH_SCOPE = "openid profile email offline_access"
 CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
 CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
 NATIVE_BASE_URL = "native://model-accounts/v1"
@@ -206,8 +214,42 @@ def native_accounts_enabled() -> bool:
     return os.environ.get("HARNESS_NATIVE_ACCOUNTS", "").strip().lower() in ("1", "true", "yes")
 
 
+def _pkce_pair() -> tuple[str, str]:
+    """Generate an RFC 7636 S256 PKCE verifier and challenge pair."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def _http_html_response(status: int, reason: str, title: str, message: str) -> bytes:
+    body = (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        f"<title>{title}</title></head>"
+        "<body style=\"font-family:system-ui,sans-serif;max-width:480px;margin:15vh auto;padding:0 24px;line-height:1.5\">"
+        f"<h1>{title}</h1><p>{message}</p></body></html>"
+    ).encode("utf-8")
+    header = (
+        f"HTTP/1.1 {status} {reason}\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "Connection: close\r\n\r\n"
+    ).encode("ascii")
+    return header + body
+
+
 class NativeAccountService:
-    def __init__(self, data_dir: str | Path, *, http_factory=None, poll_interval: float | None = None, device_timeout: float | None = None):
+    def __init__(
+        self,
+        data_dir: str | Path,
+        *,
+        http_factory=None,
+        poll_interval: float | None = None,
+        device_timeout: float | None = None,
+        enable_browser_oauth: bool | None = None,
+        callback_host: str = BROWSER_CALLBACK_HOST,
+        callback_port: int = BROWSER_CALLBACK_PORT,
+    ):
         self._directory = Path(data_dir)
         self._auth_path = self._directory / "chatgpt.auth"
         self._model_path = self._directory / "chatgpt-model.json"
@@ -215,6 +257,9 @@ class NativeAccountService:
         self._http_factory = http_factory or _default_http_factory
         self._poll_interval = poll_interval
         self._device_timeout = DEVICE_CODE_TIMEOUT_SECONDS if device_timeout is None else device_timeout
+        self._enable_browser_oauth = (http_factory is None) if enable_browser_oauth is None else bool(enable_browser_oauth)
+        self._callback_host = callback_host
+        self._callback_port = callback_port
         self._task: asyncio.Task | None = None
         self._generation = 0
         self._catalog_lock = asyncio.Lock()
@@ -224,6 +269,10 @@ class NativeAccountService:
         self._retry_at = 0.0
         self._catalog_error: str | None = None
         self._code: str | None = None
+        self._flow = ""
+        self._auth_url = ""
+        self._callback_server: asyncio.AbstractServer | None = None
+        self._callback_future: asyncio.Future | None = None
         self._error: str | None = None
         model = self._read_record(self._model_path).get("model", "")
         self._model = model if isinstance(model, str) else ""
@@ -305,9 +354,14 @@ class NativeAccountService:
             chatgpt["count"] = len(self._models)
             if self._catalog_error:
                 chatgpt["error"] = self._catalog_error
-        if pending and self._code:
-            chatgpt["code"] = self._code
-            chatgpt["url"] = DEVICE_VERIFY_URL
+        if pending:
+            if self._flow == "browser" and self._auth_url:
+                chatgpt["flow"] = "browser"
+                chatgpt["url"] = self._auth_url
+            elif self._code:
+                chatgpt["flow"] = "device"
+                chatgpt["code"] = self._code
+                chatgpt["url"] = DEVICE_VERIFY_URL
         if self._error:
             chatgpt["error"] = self._error
         stored_opencode = self._read_record(self._opencode_path)
@@ -356,7 +410,7 @@ class NativeAccountService:
         form = {
             "grant_type": "authorization_code",
             "code": authorization["authorization_code"],
-            "redirect_uri": OAUTH_REDIRECT_URI,
+            "redirect_uri": authorization.get("redirect_uri") or OAUTH_REDIRECT_URI,
             "client_id": CLIENT_ID,
             "code_verifier": authorization["code_verifier"],
         }
@@ -457,6 +511,138 @@ class NativeAccountService:
                 )
             return self._models
 
+    async def _close_callback_server(self) -> None:
+        server, self._callback_server = self._callback_server, None
+        future, self._callback_future = self._callback_future, None
+        if future is not None and not future.done():
+            future.cancel()
+        if server is not None:
+            server.close()
+            try:
+                await server.wait_closed()
+            except Exception:
+                pass
+
+    async def _start_browser_oauth(self, generation: int) -> bool:
+        loop = asyncio.get_running_loop()
+        verifier, challenge = _pkce_pair()
+        expected_state = secrets.token_urlsafe(24)
+        callback_future: asyncio.Future = loop.create_future()
+        redirect_holder: dict[str, str] = {}
+
+        async def handle_callback(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                raw_line = await asyncio.wait_for(reader.readline(), timeout=10)
+                while True:
+                    header_line = await asyncio.wait_for(reader.readline(), timeout=10)
+                    if not header_line or header_line in (b"\r\n", b"\n"):
+                        break
+                parts = raw_line.decode("ascii", errors="ignore").strip().split(" ")
+                if len(parts) < 2 or parts[0] != "GET":
+                    writer.write(_http_html_response(405, "Method Not Allowed", "Invalid Request", "Unsupported request method."))
+                    await writer.drain()
+                    return
+                parsed = urlsplit(parts[1])
+                if parsed.path != BROWSER_CALLBACK_PATH:
+                    writer.write(_http_html_response(404, "Not Found", "Not Found", "Callback path not found."))
+                    await writer.drain()
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                supplied_state = (params.get("state") or [""])[0]
+                if not hmac.compare_digest(supplied_state.encode("utf-8"), expected_state.encode("utf-8")):
+                    writer.write(_http_html_response(400, "Bad Request", "Sign-in Rejected", "Security state mismatch. Return to Personal Harness and try again."))
+                    await writer.drain()
+                    return
+                if params.get("error"):
+                    if not callback_future.done():
+                        callback_future.set_exception(ValueError("ChatGPT sign-in was cancelled or denied."))
+                    writer.write(_http_html_response(400, "Bad Request", "Sign-in Cancelled", "You can close this tab and return to Personal Harness."))
+                    await writer.drain()
+                    return
+                code = (params.get("code") or [""])[0].strip()
+                if not code:
+                    writer.write(_http_html_response(400, "Bad Request", "Missing Code", "Authorization code was missing. Return to Personal Harness and try again."))
+                    await writer.drain()
+                    return
+                if not callback_future.done():
+                    callback_future.set_result(
+                        {
+                            "authorization_code": code,
+                            "code_verifier": verifier,
+                            "redirect_uri": redirect_holder["uri"],
+                        }
+                    )
+                writer.write(
+                    _http_html_response(
+                        200,
+                        "OK",
+                        "ChatGPT Connected",
+                        "ChatGPT is connected. You can close this tab and return to Personal Harness.",
+                    )
+                )
+                await writer.drain()
+            except Exception:
+                pass
+            finally:
+                try:
+                    writer.close()
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+        try:
+            server = await asyncio.start_server(handle_callback, self._callback_host, self._callback_port)
+        except OSError:
+            return False
+        bound_port = server.sockets[0].getsockname()[1]
+        redirect_uri = f"http://localhost:{bound_port}{BROWSER_CALLBACK_PATH}"
+        redirect_holder["uri"] = redirect_uri
+        auth_url = OAUTH_AUTHORIZE_URL + "?" + urlencode(
+            {
+                "response_type": "code",
+                "client_id": CLIENT_ID,
+                "redirect_uri": redirect_uri,
+                "scope": BROWSER_OAUTH_SCOPE,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "id_token_add_organizations": "true",
+                "codex_cli_simplified_flow": "true",
+                "state": expected_state,
+            }
+        )
+        self._callback_server = server
+        self._callback_future = callback_future
+        self._flow = "browser"
+        self._auth_url = auth_url
+        self._code = None
+        self._task = asyncio.create_task(self._run_browser_oauth(generation, callback_future))
+        return True
+
+    async def _run_browser_oauth(self, generation: int, callback_future: asyncio.Future) -> None:
+        try:
+            authorization = await asyncio.wait_for(callback_future, timeout=self._device_timeout)
+            if generation != self._generation:
+                return
+            tokens = await self._exchange_code_for_tokens(authorization)
+            if generation != self._generation:
+                return
+            record = self._build_auth_record(tokens)
+            self._write_record(self._auth_path, record, encrypt=True)
+            await self.model_ids(refresh=True)
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError:
+            if generation == self._generation:
+                self._error = "Sign-in timed out. Start again."
+        except Exception:
+            if generation == self._generation:
+                self._error = "ChatGPT sign-in failed. Start again."
+        finally:
+            if generation == self._generation:
+                self._flow = ""
+                self._auth_url = ""
+                await self._close_callback_server()
+
     async def connect(self, model: str = "gpt-6.1-sol") -> dict:
         if not isinstance(model, str) or not MODEL_ID_RE.fullmatch(model):
             raise ValueError("Invalid ChatGPT model")
@@ -465,7 +651,12 @@ class NativeAccountService:
         self._error = None
         self._write_record(self._model_path, {"model": model})
         if not self._is_chatgpt_connected(self._read_record(self._auth_path)):
-            self._task = asyncio.create_task(self._login(self._generation))
+            started_browser = False
+            if self._enable_browser_oauth:
+                started_browser = await self._start_browser_oauth(self._generation)
+            if not started_browser:
+                self._flow = "device"
+                self._task = asyncio.create_task(self._login(self._generation))
         return self.status()
 
     async def _login(self, generation: int) -> None:
@@ -494,12 +685,16 @@ class NativeAccountService:
         finally:
             if generation == self._generation:
                 self._code = None
+                self._flow = ""
 
     async def cancel(self) -> dict:
         self._generation += 1
         task, self._task = self._task, None
         self._code = None
+        self._flow = ""
+        self._auth_url = ""
         self._error = None
+        await self._close_callback_server()
         if task is not None:
             task.cancel()
             try:

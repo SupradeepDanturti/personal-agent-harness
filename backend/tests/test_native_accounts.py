@@ -14,6 +14,7 @@ from tests.offline_loop import OfflineAsyncCase
 from harness.core.config import Config
 from harness.integrations import models
 from harness.integrations.native_accounts import (
+    BROWSER_CALLBACK_PATH,
     CLIENT_ID,
     CODEX_MODELS_URL,
     CODEX_RESPONSES_URL,
@@ -22,6 +23,7 @@ from harness.integrations.native_accounts import (
     DEVICE_VERIFY_URL,
     DPAPI_PREFIX,
     NATIVE_BASE_URL,
+    OAUTH_AUTHORIZE_URL,
     OAUTH_REDIRECT_URI,
     OAUTH_TOKEN_URL,
     OPENCODE_BASE,
@@ -466,6 +468,125 @@ class NativeAccountsTests(OfflineAsyncCase):
                 self.assertEqual(cfg.litellm_base_url, NATIVE_BASE_URL)
                 reply = await run_assistant(cfg, "Hello native", "context")
                 self.assertEqual(reply, "Native reply OK")
+
+class BrowserOAuthLoopbackTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmp.name) / "model-accounts"
+
+    async def asyncTearDown(self):
+        from harness.workspace.files import _retry_sharing_violation
+        _retry_sharing_violation(self.tmp.cleanup)
+
+    async def _wait_until(self, predicate, timeout=3.0):
+        async with asyncio.timeout(timeout):
+            while not predicate():
+                await asyncio.sleep(0.01)
+
+    async def test_browser_oauth_pkce_callback_and_cancel(self):
+        import socket
+        from urllib.parse import urlsplit
+
+        access_token = _fake_jwt("acct_browser_1")
+        token_exchanges = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == OAUTH_TOKEN_URL:
+                token_exchanges.append(parse_qs(request.content.decode()))
+                return httpx.Response(200, json={
+                    "access_token": access_token,
+                    "refresh_token": "refresh-browser",
+                    "expires_in": 3600,
+                })
+            if url.startswith(CODEX_MODELS_URL):
+                return httpx.Response(200, json={
+                    "models": [{"slug": "gpt-6.1-sol", "visibility": "list", "supported_in_api": True}]
+                })
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        service = NativeAccountService(
+            self.data_dir,
+            http_factory=lambda timeout=20: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout),
+            enable_browser_oauth=True,
+            callback_port=0,
+        )
+        started = await service.connect("gpt-6.1-sol")
+        chatgpt = started["chatgpt"]
+        self.assertTrue(chatgpt["pending"])
+        self.assertEqual(chatgpt["flow"], "browser")
+        self.assertTrue(chatgpt["url"].startswith(OAUTH_AUTHORIZE_URL + "?"))
+        params = parse_qs(urlsplit(chatgpt["url"]).query)
+        redirect_uri = params["redirect_uri"][0]
+        state = params["state"][0]
+        port = urlsplit(redirect_uri).port
+        self.assertEqual(urlsplit(redirect_uri).path, BROWSER_CALLBACK_PATH)
+        self.assertEqual(params["code_challenge_method"][0], "S256")
+
+        async def raw_get(path: str) -> tuple[int, str]:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            await writer.drain()
+            data = await reader.read()
+            writer.close()
+            await writer.wait_closed()
+            text = data.decode("utf-8", errors="replace")
+            status_code = int(text.splitlines()[0].split(" ")[1])
+            return status_code, text
+
+        bad_code, _ = await raw_get(f"{BROWSER_CALLBACK_PATH}?code=auth-abc&state=wrong-state")
+        self.assertEqual(bad_code, 400)
+        self.assertEqual(token_exchanges, [])
+
+        ok_code, ok_body = await raw_get(f"{BROWSER_CALLBACK_PATH}?code=auth-abc&state={state}")
+        self.assertEqual(ok_code, 200)
+        self.assertIn("ChatGPT Connected", ok_body)
+
+        await self._wait_until(lambda: not service.status()["chatgpt"]["pending"])
+        connected = service.status()["chatgpt"]
+        self.assertTrue(connected["connected"])
+        self.assertEqual(connected["count"], 1)
+        self.assertEqual(token_exchanges[0]["code"], ["auth-abc"])
+        self.assertEqual(token_exchanges[0]["redirect_uri"], [redirect_uri])
+        self.assertTrue(token_exchanges[0]["code_verifier"][0])
+        self.assertIsNone(service._callback_server)
+
+        cancel_service = NativeAccountService(
+            self.data_dir / "cancel",
+            http_factory=lambda timeout=20: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout),
+            enable_browser_oauth=True,
+            callback_port=0,
+        )
+        await cancel_service.connect("gpt-6.1-sol")
+        self.assertIsNotNone(cancel_service._callback_server)
+        await cancel_service.cancel()
+        self.assertIsNone(cancel_service._callback_server)
+
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        busy_port = blocker.getsockname()[1]
+        try:
+            def device_handler(request: httpx.Request) -> httpx.Response:
+                if str(request.url) == DEVICE_CODE_URL:
+                    return httpx.Response(200, json={"user_code": "FALL-BACK", "device_auth_id": "d-1", "interval": 5})
+                return httpx.Response(404, json={"error": "pending"})
+
+            fallback_service = NativeAccountService(
+                self.data_dir / "fallback",
+                http_factory=lambda timeout=20: httpx.AsyncClient(transport=httpx.MockTransport(device_handler), timeout=timeout),
+                enable_browser_oauth=True,
+                callback_port=busy_port,
+                poll_interval=0.2,
+            )
+            await fallback_service.connect("gpt-6.1-sol")
+            await self._wait_until(lambda: "code" in fallback_service.status()["chatgpt"])
+            fb_status = fallback_service.status()["chatgpt"]
+            self.assertEqual(fb_status["flow"], "device")
+            self.assertEqual(fb_status["code"], "FALL-BACK")
+            await fallback_service.cancel()
+        finally:
+            blocker.close()
 
 
 if __name__ == "__main__":

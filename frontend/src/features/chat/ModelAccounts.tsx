@@ -43,6 +43,11 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
     try {
       const value = await api(`/model-accounts/${provider}`, body);
       if (alive.current) setAccounts(value);
+      const nextChatgpt = obj(value.chatgpt);
+      const authUrl = txt(nextChatgpt.url);
+      if (provider === "chatgpt" && body.action === "connect" && nextChatgpt.flow === "browser" && authUrl.startsWith("https://auth.openai.com/oauth/authorize?")) {
+        window.open(authUrl, "_blank", "noopener,noreferrer");
+      }
       onRefresh();
     } catch {
       if (alive.current) setError("Could not update this connection. Please try again.");
@@ -57,9 +62,9 @@ export function ModelAccounts({ api, onRefresh, onClose }: { api: Api; onRefresh
     {!accounts && !error && <p role="status">Loading connections…</p>}
     {accounts && !available && <p role="status">Model connections are unavailable on this server.</p>}
     <section className="model-account-card" aria-label="ChatGPT connection">
-      <div className="model-account-title"><h4>ChatGPT</h4><span>{chatgpt.connected === true ? Number(chatgpt.count) > 0 ? `Connected · ${Number(chatgpt.count)} models` : "Connected" : pending ? "Waiting for sign-in" : "Subscription"}</span></div>
-      <p>Sign in once to choose from the models available with your ChatGPT subscription.</p>
-      {pending ? <div className="model-device-flow"><p>Enter this code on the OpenAI sign-in page:</p><output aria-label="ChatGPT device code">{txt(chatgpt.code) || "Preparing code…"}</output><div className="model-account-actions"><button type="button" disabled={!chatgpt.code} onClick={() => { navigator.clipboard.writeText(txt(chatgpt.code)).then(() => setCopied(true)).catch(() => setError("Copy was unavailable. Select and copy the code above.")); }}>{copied ? "Copied" : "Copy code"}</button>{chatgpt.url === "https://auth.openai.com/codex/device" && <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>}</div><p role="status">Waiting for you to finish signing in…</p><button type="button" disabled={busy} onClick={() => void update("chatgpt", { action: "cancel" })}>Cancel sign-in</button></div> : <button type="button" disabled={!available || busy} onClick={() => void update("chatgpt", chatgpt.connected === true ? { action: "disconnect" } : { action: "connect" })}>{chatgpt.connected === true ? "Disconnect ChatGPT" : "Sign in with ChatGPT"}</button>}
+      <div className="model-account-title"><h4>ChatGPT</h4><span>{chatgpt.connected === true ? Number(chatgpt.count) > 0 ? `Connected · ${Number(chatgpt.count)} models` : "Connected" : pending ? "Waiting for sign-in" : "ChatGPT account"}</span></div>
+      <p>Sign in once with your ChatGPT account to choose from your available models.</p>
+      {pending ? chatgpt.flow === "browser" && txt(chatgpt.url).startsWith("https://auth.openai.com/oauth/authorize?") ? <div className="model-device-flow"><p>Finish signing in to ChatGPT in the browser tab that opened.</p><div className="model-account-actions"><a href={txt(chatgpt.url)} target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in ↗</a></div><p role="status">Waiting for you to finish signing in…</p><button type="button" disabled={busy} onClick={() => void update("chatgpt", { action: "cancel" })}>Cancel sign-in</button></div> : <div className="model-device-flow"><p>Enter this code on the OpenAI sign-in page:</p><output aria-label="ChatGPT device code">{txt(chatgpt.code) || "Preparing code…"}</output><div className="model-account-actions"><button type="button" disabled={!chatgpt.code} onClick={() => { navigator.clipboard.writeText(txt(chatgpt.code)).then(() => setCopied(true)).catch(() => setError("Copy was unavailable. Select and copy the code above.")); }}>{copied ? "Copied" : "Copy code"}</button>{chatgpt.url === "https://auth.openai.com/codex/device" && <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>}</div><p role="status">Waiting for you to finish signing in…</p><button type="button" disabled={busy} onClick={() => void update("chatgpt", { action: "cancel" })}>Cancel sign-in</button></div> : <button type="button" disabled={!available || busy} onClick={() => void update("chatgpt", chatgpt.connected === true ? { action: "disconnect" } : { action: "connect" })}>{chatgpt.connected === true ? "Disconnect ChatGPT" : "Sign in with ChatGPT"}</button>}
       {Boolean(chatgpt.error) && <p role="alert">{txt(chatgpt.error)}</p>}
     </section>
     <section className="model-account-card" aria-label="OpenCode connection">
