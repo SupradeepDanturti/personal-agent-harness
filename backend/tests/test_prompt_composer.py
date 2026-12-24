@@ -43,9 +43,20 @@ class PromptComposerTests(unittest.TestCase):
     def test_base_prompt_and_budgets(self):
         base = load_base_system_prompt()
         self.assertGreater(len(base), 500)
+        self.assertGreater(len(base.split()), 1200)
         for token in (
+            "Personality and Soul",
             "Tiered Trust Model",
+            "Relationships, Discretion, and Sharing",
+            "Writing Style and Craft",
+            "Due Diligence and Thoughtful Follow-Through",
             "Lead with the point",
+            "Multi-party confidentiality",
+            "Explicit consent before sharing",
+            "Decide instead of narrating",
+            "Check retained context before asking",
+            "Verify live state before citing",
+            "Close open loops cleanly",
             EXTERNAL_START,
             EXTERNAL_END,
             "morning_brief",
@@ -57,6 +68,16 @@ class PromptComposerTests(unittest.TestCase):
         self.assertNotIn("Muse", base)
         self.assertEqual(MAX_TOTAL_RUNTIME_CHARS, 48000)
         self.assertLessEqual(sum(DEFAULT_RUNTIME_BUDGETS.values()), MAX_TOTAL_RUNTIME_CHARS)
+
+        soul = self.home.read_file("SOUL.md")["content"]
+        identity = self.home.read_file("IDENTITY.md")["content"]
+        self.assertIn("Truth with warmth", soul)
+        self.assertIn("IDENTITY.md", soul)
+        self.assertIn("SOUL.md", identity)
+        self.assertLessEqual(len(soul), DEFAULT_RUNTIME_BUDGETS["SOUL.md"])
+        self.assertLessEqual(len(identity), DEFAULT_RUNTIME_BUDGETS["IDENTITY.md"])
+        self.assertNotIn("Claude Duet", soul + identity)
+        self.assertNotIn("Muse", soul + identity)
 
     def test_layer_order(self):
         self.home.write_file("SOUL.md", "# Soul\n\nLAYER_MARKER_SOUL\n")
