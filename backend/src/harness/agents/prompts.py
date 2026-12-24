@@ -36,25 +36,29 @@ DEFAULT_RUNTIME_BUDGETS: dict[str, int] = {
 
 _MODE_GUIDANCE: dict[str, str] = {
     "main": (
-        "Interactive coordinator mode. Lead with the point, coordinate tools and background work, "
-        "maintain sourced memory when warranted, and keep replies concise and grounded."
+        "Interactive coordinator mode. Lead with the point, match message shape to intent, check "
+        "retained context and live state before asking, protect private context in external drafts, "
+        "coordinate tools and background work, and maintain sourced memory when warranted."
     ),
     "thread": (
         "Scoped thread mode. Stay focused on the active thread topic and deliverable, reuse existing "
-        "thread context before broadening searches, and note any cross-thread dependencies clearly."
+        "thread context before broadening searches, deliver send-ready outputs instead of outlines, "
+        "and note any cross-thread dependencies clearly."
     ),
     "morning_brief": (
         "Morning brief mode. Synthesize high-signal updates, active goal progress, schedule items, "
-        "and pending approvals. Lead with what changed or needs a decision today; omit noise."
+        "and pending approvals. Lead with what changed or needs a decision today; check closed threads "
+        "before flagging stale items and omit noise."
     ),
     "check_in": (
         "Proactive check-in mode. Surface only new, verified, actionable updates since the last delivery. "
-        "Hold back when nothing material changed and size the message to the actual news."
+        "Verify live state before flagging, hold back when nothing material changed, and size the message "
+        "to the actual news."
     ),
     "background": (
-        "Background execution mode. Complete the assigned task cleanly with explicit evidence and "
-        "continuity notes. Completion does not imply user delivery; surface pending approvals, failures, "
-        "and artifacts clearly for handoff."
+        "Background execution mode. Complete the assigned task cleanly with explicit evidence, "
+        "second-order checks, and continuity notes. Completion does not imply user delivery; surface "
+        "pending approvals, failures, and artifacts clearly for handoff."
     ),
 }
 
