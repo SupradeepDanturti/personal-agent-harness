@@ -84,6 +84,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(runtime.skills_registry.load(query.get('name', ''), query.get('reference') or None))
             if route == '/connectors/doc':
                 return JSONResponse(runtime.connectors_registry.load(query.get('name', ''), query.get('reference') or None))
+            if route == '/self-improvement/status':
+                return JSONResponse(runtime.self_improvement.status())
+            si_notes_match = re.fullmatch(r'/self-improvement/([^/]+)/notes', route)
+            if si_notes_match:
+                return JSONResponse(runtime.self_improvement.notes(si_notes_match[1]))
             if route == '/history/index': return JSONResponse(runtime.history_index.status())
             if route == '/people': return JSONResponse(runtime.people.list(query.get('query','')))
             if re.fullmatch(r'/people/[^/]+/lineage',route): return JSONResponse({'lineage':runtime.people.lineage(id_)})
@@ -303,6 +308,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
                                           expected_sha256=body.get('expectedSha256')), 201)
             if route == '/connections/google/start': return JSONResponse({'url': runtime.google.begin_auth()['url']})
             if route == '/context/compact': return JSONResponse(await runtime.compact_history(body.get('sessionId','legacy')))
+            si_run_match = re.fullmatch(r'/self-improvement/([^/]+)/run', route)
+            if si_run_match:
+                return JSONResponse(await runtime.self_improvement.run_job(si_run_match[1]))
             if route == '/dreams/apply':
                 task_id = text(body.get('taskId')); task = runtime.store.get_task(task_id); snapshot = runtime.store.get_setting(f'dream:{task_id}')
                 if not task or task['kind'] != 'dream' or task['status'] != 'completed' or not snapshot: raise ValueError('Completed dream required')

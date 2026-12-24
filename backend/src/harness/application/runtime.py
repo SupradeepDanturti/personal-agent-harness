@@ -26,6 +26,7 @@ from harness.knowledge.recall import RecallIndex
 from harness.scheduling.proactivity import select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
 from harness.scheduling.nightly_dreams import MAX_ATTEMPTS as DREAM_MAX_ATTEMPTS, SCHEDULE_ID as DREAM_SCHEDULE_ID, NightlyDreams
+from harness.scheduling.self_improvement import SCHEDULE_PREFIX as SELF_IMPROVEMENT_PREFIX, SelfImprovementManager
 from harness.persistence.store import LocalStore
 from harness.persistence.chat_attachments import ChatAttachments
 from harness.persistence.chat_turns import ACTIVE_TURN_STATES, ChatTurns
@@ -93,6 +94,7 @@ class Runtime:
         self.readable_export = ReadableExport(self)
         self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
+        self.self_improvement = SelfImprovementManager(self.store, self.home)
         self.templates = WorkflowTemplates(self.store)
         self.playbooks = PlaybookCatalog()
         self.plans = PlanManager(self.store, self.config)
@@ -129,6 +131,8 @@ class Runtime:
                 except ValueError:
                     self.store.append_event('model.discovery-unavailable', {})
         self.nightly_dreams.sync()
+        if self.store.get_setting('nightlyDreamEnabled') is not False:
+            self.self_improvement.sync_schedules()
         if self.store.get_setting('memoryProjectionStale') and self.nightly_dreams.has_saved_dreams():
             await self.project_memory()
         await self.tick()
@@ -1126,6 +1130,9 @@ class Runtime:
             for schedule in [s for s in self.store.list_schedules() if s['id'] != DREAM_SCHEDULE_ID
                              and s['status'] == 'active' and s['nextRunAt'] <= now][:20]:
                 next_ = next_cron_time(schedule['cron'], schedule['timezone'], now) if schedule['cron'] else next_interval_time(schedule['nextRunAt'], schedule['intervalSeconds'], now) if schedule['intervalSeconds'] else None
+                if schedule['id'].startswith(SELF_IMPROVEMENT_PREFIX):
+                    self.store.update_schedule(schedule['id'], {'nextRunAt': next_ or schedule['nextRunAt'], 'status': 'active' if next_ else 'completed'})
+                    continue
                 self.store.dispatch_occurrence(schedule['id'], now, next_)
             self.advance_workflows()
             for task in self.store.iter_queued_tasks():
