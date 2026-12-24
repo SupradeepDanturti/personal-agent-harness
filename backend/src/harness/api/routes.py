@@ -69,6 +69,13 @@ async def dispatch(runtime, method, path, body=None, query=None):
 
             if route == '/mcp': return JSONResponse({'connections': await runtime.mcp.status()})
             if route == '/recall/item': return JSONResponse(runtime.recall.read(query.get('kind'), query.get('id')))
+            if route == '/home/layout':
+                runtime.markdown_search.sync()
+                return JSONResponse({**runtime.home.layout_summary(), 'index': runtime.markdown_search.stats()})
+            if route == '/home/search':
+                return JSONResponse(runtime.markdown_search.search(query.get('q', ''), prefix=query.get('prefix', ''), limit=int(query.get('limit', 10))))
+            if route == '/home/file':
+                return JSONResponse(runtime.home.read_file(query.get('path', '')))
             if route == '/history/index': return JSONResponse(runtime.history_index.status())
             if route == '/people': return JSONResponse(runtime.people.list(query.get('query','')))
             if re.fullmatch(r'/people/[^/]+/lineage',route): return JSONResponse({'lineage':runtime.people.lineage(id_)})

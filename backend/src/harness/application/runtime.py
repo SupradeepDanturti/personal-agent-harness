@@ -18,6 +18,7 @@ from harness.core.config import Config
 from harness.integrations.google import GoogleConnector
 from harness.integrations.google_sheets import GoogleSheets
 from harness.knowledge.memory import build_context, build_context_packet, sync_memory_files
+from harness.knowledge.markdown_search import MarkdownSearchIndex
 from harness.knowledge.recall import RecallIndex
 from harness.scheduling.proactivity import select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
@@ -36,6 +37,7 @@ from harness.knowledge.sessions import ChatSessions
 from harness.knowledge.context_imports import ContextImports
 from harness.knowledge.documents import MemoryDocuments
 from harness.workspace.files import WorkspaceService
+from harness.workspace.home import MarkdownHome
 from harness.knowledge.index import HistoryIndex, PeopleGraph, RepairQueue
 from harness.integrations.providers import ProviderRegistry
 from harness.integrations.mcp import MCPRegistry
@@ -46,7 +48,7 @@ from harness.core.utils import ActionPreflightError, action_dispatch, now_ms, te
 
 
 WRITES = {'browser.click', 'browser.fill', 'gmail.send', 'calendar.create', 'sheets.update', 'workspace.execute', 'skill.save', 'slack.send', 'mastodon.publish', 'mcp.call'}
-READ_ONLY = {'browser_read', 'memory_search', 'history_search', 'recall_search', 'recall_read', 'people_search', 'provider_read', 'skills', 'gmail_read', 'calendar_read', 'sheets_read', 'mcp_list', 'mcp_read', 'workflow_templates', 'tasks_read'}
+READ_ONLY = {'browser_read', 'memory_search', 'history_search', 'recall_search', 'recall_read', 'home_search', 'people_search', 'provider_read', 'skills', 'gmail_read', 'calendar_read', 'sheets_read', 'mcp_list', 'mcp_read', 'workflow_templates', 'tasks_read'}
 BLOCKING_APPROVALS = {'pending', 'approved', 'executing', 'uncertain'}
 
 
@@ -66,6 +68,10 @@ class Runtime:
             f'http://127.0.0.1:{config.port}/oauth/google/callback', config.data_dir / 'credentials' / 'google.enc', config.encryption_secret)
         self.sheets = GoogleSheets(self.store, self.google)
         self.workspace = workspace or WorkspaceService(config.data_dir / 'workspace', docker_enabled=config.docker_enabled, docker_image=config.docker_image)
+        home_dir = config.home_dir if config.home_dir is not None else (config.data_dir / 'home')
+        self.home = MarkdownHome(home_dir)
+        self.home.bootstrap()
+        self.markdown_search = MarkdownSearchIndex(self.store.db, self.home)
         self.chats = ChatSessions(self.store)
         self.chat_attachments = ChatAttachments(self.store)
         self.chat_turns = ChatTurns(self.store, self.chats)
@@ -151,7 +157,7 @@ class Runtime:
                 for _ in range(3):
                     snapshot=(self.store.revision(),self.store.get_setting('documentGeneration'))
                     projection = asyncio.create_task(
-                        sync_memory_files(self.store, self.workspace, self._document_projection_cache)
+                        sync_memory_files(self.store, self.workspace, self._document_projection_cache, home=self.home)
                     )
                     try:
                         report = await asyncio.shield(projection)
@@ -529,7 +535,7 @@ class Runtime:
             async def dispatch():
                 return await self.operate(operation, args, task, read_only, run_receipt={**receipt, **({'sourceMessageId': title_scope['userMessageId'], 'sourceSessionId': title_scope['sessionId'], 'titleRevision': title_revision} if title_scope else {})})
             reading = operation in READ_ONLY or (
-                operation in ('files', 'memory_documents', 'spaces', 'goals') and args.get('action') in ('list', 'read'))
+                operation in ('files', 'home_files', 'memory_documents', 'spaces', 'goals') and args.get('action') in ('list', 'read'))
             output = await dispatch() if reading or not chat_turn_id else await mutate(operation, args, dispatch)
             if recalled_messages is not None and operation == 'history_search':
                 recalled_messages.update(source['id'] for source in output['messages'])
@@ -625,7 +631,7 @@ class Runtime:
             raise ValueError('This reflection/subtask is read-only')
         if operation=='memory_documents' and args.get('action')=='save' and task and task.get('parentId'):
             raise ValueError('Specialists cannot modify memory documents')
-        if read_only and operation not in READ_ONLY and not (operation in ('files','memory_documents') and args.get('action') in ('list', 'read')):
+        if read_only and operation not in READ_ONLY and not (operation in ('files','home_files','memory_documents') and args.get('action') in ('list', 'read')):
             raise ValueError('This reflection/subtask is read-only')
         task_id = task['id'] if task else None
         run_receipt = run_receipt or {}
@@ -704,6 +710,19 @@ class Runtime:
         if operation == 'history_search': return await self.search_history(text(args.get('query')), args.get('semantic') is True, for_agent=True, model_id=args.get('modelId'))
         if operation == 'recall_search': return self.recall.search(text(args.get('query')), for_agent=True)
         if operation == 'recall_read': return self.recall.read(text(args.get('kind')), text(args.get('id')), for_agent=True)
+        if operation == 'home_search':
+            return self.markdown_search.search(text(args.get('query')), prefix=text(args.get('prefix')), limit=args.get('limit', 10))
+        if operation == 'home_files':
+            if action == 'list':
+                return {'files': self.home.list_files(prefix=text(args.get('prefix')), suffix=text(args.get('suffix'), '.md'))}
+            if action == 'read':
+                return self.home.read_file(text(args.get('path')))
+            if action == 'write':
+                result = self.home.write_file(text(args.get('path')), text(args.get('content')))
+                self.markdown_search.sync()
+                self.store.append_event('home.written', result, task_id)
+                return result
+            raise ValueError('Unknown home file action')
         if operation == 'people_search':
             graph=self.people.list(text(args.get('query')))
             current=[p for p in graph['people'] if not p['needsReview']]; valid={p['id'] for p in current}
