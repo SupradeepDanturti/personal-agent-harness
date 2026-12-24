@@ -25,6 +25,7 @@ from harness.knowledge.connectors_registry import DEFAULT_BUNDLED_CONNECTORS_DIR
 from harness.knowledge.recall import RecallIndex
 from harness.scheduling.proactivity import ProactiveEngine, select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
+from harness.scheduling.hooks import HooksEngine
 from harness.scheduling.nightly_dreams import MAX_ATTEMPTS as DREAM_MAX_ATTEMPTS, SCHEDULE_ID as DREAM_SCHEDULE_ID, NightlyDreams
 from harness.scheduling.self_improvement import SCHEDULE_PREFIX as SELF_IMPROVEMENT_PREFIX, SelfImprovementManager
 from harness.persistence.store import LocalStore
@@ -84,6 +85,7 @@ class Runtime:
         self.skills_registry = SkillsRegistry(self.home.root, bundled_dir=DEFAULT_BUNDLED_SKILLS_DIR)
         self.connectors_registry = ConnectorsRegistry(self.home.root, bundled_dir=DEFAULT_BUNDLED_CONNECTORS_DIR)
         self.markdown_search = MarkdownSearchIndex(self.store.db, self.home)
+        self.hooks = HooksEngine(self.store, self.home)
         self.chats = ChatSessions(self.store)
         self.chat_attachments = ChatAttachments(self.store)
         self.chat_turns = ChatTurns(self.store, self.chats)
@@ -703,8 +705,12 @@ class Runtime:
         cron = text(body.get('cron')) or None
         run_at = next_cron_time(cron, timezone) if cron else body.get('runAt')
         if not text(body.get('prompt')).strip(): raise ValueError('Schedule prompt required')
-        schedule = self.store.save_schedule(dict(modelId=body.get('modelId',self.default_model), prompt=body['prompt'], runAt=run_at, timezone=timezone, cron=cron,
-            intervalSeconds=body.get('intervalSeconds'), kind='dream' if body.get('kind') == 'dream' else 'task'))
+        payload = dict(modelId=body.get('modelId',self.default_model), prompt=body['prompt'], runAt=run_at, timezone=timezone, cron=cron,
+            intervalSeconds=body.get('intervalSeconds'), kind='dream' if body.get('kind') == 'dream' else 'task')
+        for key in ('goalId', 'goal_id', 'owner', 'stopCondition', 'stop_condition', 'destination'):
+            if key in body:
+                payload[key] = body[key]
+        schedule = self.store.save_schedule(payload)
         self.store.set_setting(f"deliveryPolicy:{schedule['id']}", 'changes' if body.get('deliveryPolicy') in ('changes', 'changes_only') else 'every')
         return schedule
 
