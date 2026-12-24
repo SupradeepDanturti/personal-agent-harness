@@ -1,0 +1,9 @@
+name: research_brief
+description: Synthesize verified findings into a concise brief with open questions.
+triggers:
+  - research brief
+  - compare options
+  - literature summary
+version: "1.0.0"
+skill_improvement:
+  managed: false

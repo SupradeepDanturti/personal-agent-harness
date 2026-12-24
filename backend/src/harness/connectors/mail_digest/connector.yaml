@@ -1,0 +1,9 @@
+name: mail_digest
+description: Summarize inbox messages into priority groups with draft-only replies.
+triggers:
+  - mail digest
+  - inbox summary
+  - email triage
+version: "1.0.0"
+skill_improvement:
+  managed: false
