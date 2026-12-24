@@ -18,6 +18,8 @@ OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
 DEVICE_VERIFY_URL = "https://auth.openai.com/codex/device"
 OAUTH_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
 CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
+CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
+NATIVE_BASE_URL = "native://model-accounts/v1"
 CODEX_CLIENT_VERSION = "0.177.3"
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 
@@ -569,6 +571,172 @@ def _default_native_dir() -> Path:
     root = Path(os.environ.get("HARNESS_ROOT", "").strip() or Path.cwd()).resolve()
     data = os.environ.get("ASSISTANT_DATA_DIR", "").strip() or ".assistant"
     return (root / data).resolve() / "model-accounts"
+
+
+def _parse_codex_sse(raw_text: str) -> tuple[dict | None, str | None]:
+    """Extract the completed response object or failure message from a Codex SSE stream."""
+    done_items: list[tuple[int, dict]] = []
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("data:"):
+            continue
+        payload_text = stripped[5:].strip()
+        if not payload_text or payload_text == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload_text)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        if event_type == "response.output_item.done":
+            item = event.get("item")
+            if isinstance(item, dict):
+                raw_index = event.get("output_index", len(done_items))
+                order = raw_index if isinstance(raw_index, int) else len(done_items)
+                done_items.append((order, item))
+        if event_type in ("response.completed", "response.done"):
+            response_obj = event.get("response")
+            if isinstance(response_obj, dict):
+                if not response_obj.get("output") and done_items:
+                    ordered = [item for _, item in sorted(done_items, key=lambda pair: pair[0])]
+                    return {**response_obj, "output": ordered}, None
+                return response_obj, None
+        if event_type == "response.failed":
+            response_obj = event.get("response")
+            error_obj = response_obj.get("error") if isinstance(response_obj, dict) else None
+            message = error_obj.get("message") if isinstance(error_obj, dict) else None
+            return None, str(message or "Provider request failed.")[:240]
+        if event_type == "error":
+            error_obj = event.get("error")
+            message = (
+                error_obj.get("message")
+                if isinstance(error_obj, dict)
+                else event.get("message")
+            )
+            return None, str(message or "Provider request failed.")[:240]
+    return None, "Provider stream ended without a completed response."
+
+
+class NativeAccountTransport(httpx.AsyncBaseTransport):
+    """Route OpenAI client requests directly to connected native ChatGPT or OpenCode accounts."""
+
+    def __init__(self, service_getter=None):
+        self._service_getter = service_getter or get_native_service
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raw_body = await request.aread()
+        try:
+            data = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        except (UnicodeDecodeError, ValueError):
+            return httpx.Response(400, request=request, json={"error": {"message": "Invalid JSON request body."}})
+        if not isinstance(data, dict):
+            return httpx.Response(400, request=request, json={"error": {"message": "Invalid JSON request body."}})
+        service = self._service_getter()
+        path = request.url.path
+        if path.endswith("/responses"):
+            return await self._handle_responses(service, request, data)
+        if path.endswith("/chat/completions"):
+            return await self._handle_chat_completions(service, request, data)
+        return httpx.Response(404, request=request, json={"error": {"message": "Unsupported native account endpoint."}})
+
+    async def _handle_responses(
+        self, service: NativeAccountService, request: httpx.Request, data: dict
+    ) -> httpx.Response:
+        raw_model = str(data.get("model") or "").strip()
+        model = raw_model.removeprefix("chatgpt-")
+        if not model:
+            return httpx.Response(400, request=request, json={"error": {"message": "Model is required."}})
+        try:
+            token, account_id = await service._get_access_token()
+        except ValueError as error:
+            return httpx.Response(401, request=request, json={"error": {"message": str(error)}})
+        instructions = data.get("instructions")
+        if not isinstance(instructions, str) or not instructions.strip():
+            instructions = "You are a helpful assistant."
+        raw_input = data.get("input")
+        if isinstance(raw_input, str):
+            formatted_input = [{"role": "user", "content": [{"type": "input_text", "text": raw_input}]}]
+        elif isinstance(raw_input, list):
+            formatted_input = raw_input
+        else:
+            formatted_input = []
+        payload: dict = {
+            "model": model,
+            "instructions": instructions,
+            "input": formatted_input,
+            "store": False,
+            "stream": True,
+        }
+        for field in ("tools", "tool_choice", "parallel_tool_calls", "include", "reasoning"):
+            if field in data and data[field] is not None:
+                payload[field] = data[field]
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+            "originator": "codex_cli_rs",
+        }
+        if account_id:
+            headers["ChatGPT-Account-Id"] = account_id
+        try:
+            async with service._http_factory(timeout=165) as client:
+                upstream = await client.post(CODEX_RESPONSES_URL, headers=headers, json=payload)
+        except httpx.TimeoutException:
+            return httpx.Response(408, request=request, json={"error": {"message": "Provider request timed out."}})
+        except Exception:
+            return httpx.Response(503, request=request, json={"error": {"message": "Provider temporarily unavailable."}})
+        if upstream.status_code >= 400:
+            return httpx.Response(
+                upstream.status_code,
+                request=request,
+                json={"error": {"message": "Provider request failed."}},
+            )
+        completed, error_message = _parse_codex_sse(upstream.text)
+        if completed is not None:
+            return httpx.Response(200, request=request, json=completed)
+        return httpx.Response(502, request=request, json={"error": {"message": error_message or "Provider request failed."}})
+
+    async def _handle_chat_completions(
+        self, service: NativeAccountService, request: httpx.Request, data: dict
+    ) -> httpx.Response:
+        raw_model = str(data.get("model") or "").strip()
+        alias = raw_model.removeprefix("opencode-")
+        record = service._read_record(service._opencode_path)
+        key = record.get("key") if isinstance(record, dict) else None
+        models_map = record.get("models") if isinstance(record, dict) else None
+        target_model = models_map.get(alias) if isinstance(models_map, dict) else None
+        if not isinstance(key, str) or not key or not isinstance(target_model, str) or not target_model:
+            return httpx.Response(401, request=request, json={"error": {"message": "Connect OpenCode first."}})
+        base = OPENCODE_GO_BASE if alias.startswith("go-") else OPENCODE_BASE
+        payload = {**data, "model": target_model}
+        try:
+            async with service._http_factory(timeout=110) as client:
+                upstream = await client.post(
+                    base.rstrip("/") + "/chat/completions",
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+        except httpx.TimeoutException:
+            return httpx.Response(408, request=request, json={"error": {"message": "Provider request timed out."}})
+        except Exception:
+            return httpx.Response(503, request=request, json={"error": {"message": "Provider temporarily unavailable."}})
+        if upstream.status_code >= 400:
+            return httpx.Response(
+                upstream.status_code,
+                request=request,
+                json={"error": {"message": "Provider request failed."}},
+            )
+        try:
+            return httpx.Response(upstream.status_code, request=request, json=upstream.json())
+        except ValueError:
+            return httpx.Response(502, request=request, json={"error": {"message": "Provider returned invalid JSON."}})
+
+
+def native_account_transport() -> NativeAccountTransport:
+    """Return an HTTPX transport backed by the configured native account service."""
+    return NativeAccountTransport(get_native_service)
 
 
 def get_native_service() -> NativeAccountService:

@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from harness.integrations.native_accounts import (
+    NATIVE_BASE_URL,
     get_native_service,
+    native_account_transport,
     native_accounts_enabled,
     set_native_service_for_test,
     validate_accounts_url,
@@ -156,7 +158,7 @@ def selected_config(config, model_id):
         if loopback:
             return replace(config, model=model_id, litellm_api_key='local-loopback', litellm_base_url=loopback+'/v1')
         if native_accounts_enabled():
-            return replace(config, model=model_id, litellm_api_key='native-account', litellm_base_url='native://model-accounts/v1')
+            return replace(config, model=model_id, litellm_api_key='native-account', litellm_base_url=NATIVE_BASE_URL)
         raise ValueError('The account service is unavailable.')
     if not config.litellm_base_url or not config.litellm_api_key:
         raise ValueError('Configure LITELLM_BASE_URL and LITELLM_API_KEY')

@@ -16,10 +16,12 @@ from harness.integrations import models
 from harness.integrations.native_accounts import (
     CLIENT_ID,
     CODEX_MODELS_URL,
+    CODEX_RESPONSES_URL,
     DEVICE_CODE_URL,
     DEVICE_TOKEN_URL,
     DEVICE_VERIFY_URL,
     DPAPI_PREFIX,
+    NATIVE_BASE_URL,
     OAUTH_REDIRECT_URI,
     OAUTH_TOKEN_URL,
     OPENCODE_BASE,
@@ -28,6 +30,8 @@ from harness.integrations.native_accounts import (
     OPENCODE_GO_BASE,
     OPENCODE_GO_CATALOG_URL,
     NativeAccountService,
+    NativeAccountTransport,
+    _parse_codex_sse,
     set_native_service_for_test,
     validate_accounts_url,
 )
@@ -321,6 +325,147 @@ class NativeAccountsTests(OfflineAsyncCase):
             with patch.dict(os.environ, {"HARNESS_ACCOUNTS_URL": "https://evil.example"}, clear=False):
                 with self.assertRaises(ValueError):
                     await models.manage_accounts("GET", "", None)
+
+    async def test_parse_codex_sse_completed_and_errors(self):
+        completed_obj = {"id": "resp_1", "object": "response", "model": "gpt-6.1-sol", "output": []}
+        sse_ok = (
+            "event: response.created\n"
+            "data: {\"type\": \"response.created\"}\n\n"
+            "event: response.completed\n"
+            f"data: {json.dumps({'type': 'response.completed', 'response': completed_obj})}\n\n"
+            "data: [DONE]\n"
+        )
+        result, err = _parse_codex_sse(sse_ok)
+        self.assertEqual(result, completed_obj)
+        self.assertIsNone(err)
+
+        sse_reconstructed = (
+            'data: {"type": "response.output_item.done", "output_index": 1, "item": {"id": "it_1", "type": "message"}}\n'
+            'data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "it_0", "type": "function_call"}}\n'
+            'data: {"type": "response.completed", "response": {"id": "resp_2", "status": "completed", "output": []}}\n'
+        )
+        result, err = _parse_codex_sse(sse_reconstructed)
+        self.assertIsNone(err)
+        self.assertEqual([item["id"] for item in result["output"]], ["it_0", "it_1"])
+
+        sse_failed = 'data: {"type": "response.failed", "response": {"error": {"message": "Rate limited"}}}\n'
+        result, err = _parse_codex_sse(sse_failed)
+        self.assertIsNone(result)
+        self.assertEqual(err, "Rate limited")
+
+        sse_empty = "data: [DONE]\n"
+        result, err = _parse_codex_sse(sse_empty)
+        self.assertIsNone(result)
+        self.assertIn("without a completed response", err)
+
+    async def test_native_transport_responses_errors_and_opencode(self):
+        access_token = _fake_jwt("acct_native_99")
+        captured = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == CODEX_RESPONSES_URL:
+                payload = json.loads(request.content.decode())
+                captured.append((dict(request.headers), payload))
+                if payload["model"] == "err-429":
+                    return httpx.Response(429, json={"error": {"message": "secret upstream detail"}})
+                if payload["model"] == "err-sse":
+                    return httpx.Response(
+                        200,
+                        text='data: {"type": "response.failed", "response": {"error": {"message": "Quota hit"}}}\n',
+                        headers={"content-type": "text/event-stream"},
+                    )
+                completed = {
+                    "id": "resp_live",
+                    "object": "response",
+                    "created_at": 1700000000,
+                    "status": "completed",
+                    "model": payload["model"],
+                    "output": [
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "status": "completed",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": "Native reply OK", "annotations": []}],
+                        }
+                    ],
+                    "usage": {
+                        "input_tokens": 12,
+                        "input_tokens_details": {"cached_tokens": 0},
+                        "output_tokens": 4,
+                        "output_tokens_details": {"reasoning_tokens": 0},
+                        "total_tokens": 16,
+                    },
+                }
+                return httpx.Response(
+                    200,
+                    text=f"data: {json.dumps({'type': 'response.completed', 'response': completed})}\n\n",
+                    headers={"content-type": "text/event-stream"},
+                )
+            if url == OPENCODE_BASE + "/chat/completions":
+                payload = json.loads(request.content.decode())
+                captured.append((dict(request.headers), payload))
+                return httpx.Response(200, json={"id": "chat_1", "model": payload["model"], "choices": []})
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        service = NativeAccountService(
+            self.data_dir,
+            http_factory=lambda timeout=20: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout),
+        )
+        service._write_record(
+            service._auth_path,
+            {"access_token": access_token, "refresh_token": "r", "expires_at": 9999999999, "account_id": "acct_native_99"},
+            encrypt=True,
+        )
+        service._write_record(
+            service._opencode_path,
+            {"key": "oc-secret-key", "models": {"credits-vendor-m1": "vendor/m1"}},
+            encrypt=True,
+        )
+        set_native_service_for_test(service)
+
+        transport = NativeAccountTransport(lambda: service)
+        async with httpx.AsyncClient(transport=transport) as client:
+            resp = await client.post(
+                "http://localhost/v1/responses",
+                json={"model": "chatgpt-gpt-6.1-sol", "input": "Ping", "max_output_tokens": 100, "temperature": 0.2},
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.json()["model"], "gpt-6.1-sol")
+            hdrs, body = captured[0]
+            self.assertEqual(hdrs["authorization"], f"Bearer {access_token}")
+            self.assertEqual(hdrs["chatgpt-account-id"], "acct_native_99")
+            self.assertEqual(hdrs["originator"], "codex_cli_rs")
+            self.assertTrue(body["stream"])
+            self.assertFalse(body["store"])
+            self.assertNotIn("max_output_tokens", body)
+            self.assertNotIn("temperature", body)
+
+            err_429 = await client.post("http://localhost/v1/responses", json={"model": "chatgpt-err-429", "input": "Ping"})
+            self.assertEqual(err_429.status_code, 429)
+            self.assertNotIn("secret upstream detail", err_429.text)
+
+            err_sse = await client.post("http://localhost/v1/responses", json={"model": "chatgpt-err-sse", "input": "Ping"})
+            self.assertEqual(err_sse.status_code, 502)
+            self.assertIn("Quota hit", err_sse.text)
+
+            oc_resp = await client.post(
+                "http://localhost/v1/chat/completions",
+                json={"model": "opencode-credits-vendor-m1", "messages": [{"role": "user", "content": "Hi"}]},
+            )
+            self.assertEqual(oc_resp.status_code, 200)
+            self.assertEqual(oc_resp.json()["model"], "vendor/m1")
+            self.assertEqual(captured[-1][0]["authorization"], "Bearer oc-secret-key")
+
+        from harness.agents.runner import run_assistant
+        with patch("harness.integrations.models.SOCKET") as socket:
+            socket.is_socket.return_value = False
+            with patch.dict(os.environ, {"HARNESS_NATIVE_ACCOUNTS": "1", "HARNESS_ACCOUNTS_URL": ""}, clear=False):
+                cfg = models.selected_config(Config(root=Path("."), data_dir=Path(".")), "litellm:account/chatgpt-gpt-6.1-sol")
+                self.assertEqual(cfg.litellm_base_url, NATIVE_BASE_URL)
+                reply = await run_assistant(cfg, "Hello native", "context")
+                self.assertEqual(reply, "Native reply OK")
 
 
 if __name__ == "__main__":
