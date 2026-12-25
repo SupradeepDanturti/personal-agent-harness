@@ -67,7 +67,6 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 return JSONResponse(turn)
             if route == '/workflow-templates': return JSONResponse({'templates':runtime.templates.list()})
             if route == '/playbooks': return JSONResponse({'playbooks': runtime.playbooks.list()})
-            if route == '/billing/status': return JSONResponse(runtime.plans.status(runtime))
 
             if route == '/mcp': return JSONResponse({'connections': await runtime.mcp.status()})
             if route == '/recall/item': return JSONResponse(runtime.recall.read(query.get('kind'), query.get('id')))
@@ -209,8 +208,6 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/workflow-templates': return JSONResponse(runtime.templates.save(body),201)
             if re.fullmatch(r'/playbooks/[^/]+/launch', route):
                 return JSONResponse(await runtime.launch_playbook(id_, body), 201)
-            if route == '/billing/entitlement':
-                return JSONResponse(runtime.plans.activate(str(body.get('token', '')), runtime))
             if route == '/mcp': return JSONResponse(await runtime.mcp.save(body), 201)
             mcp_match = re.fullmatch(r'/mcp/([^/]+)/(test|grants)', route)
             if mcp_match:
@@ -403,7 +400,6 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 await runtime.project_memory()
                 return JSONResponse({**result,'projectionPending':bool(runtime.store.get_setting('memoryProjectionStale'))})
             if re.fullmatch(r'/workflow-templates/[^/]+',route): return JSONResponse({'deleted':runtime.templates.delete(id_)})
-            if route == '/billing/entitlement': return JSONResponse(runtime.plans.deactivate(runtime))
             if re.fullmatch(r'/mcp/[^/]+', route): return JSONResponse(await runtime.mcp.remove(id_))
             sheet_match = re.fullmatch(r'/google/sheets/([^/]+)', route)
             if sheet_match: return JSONResponse(await runtime.sheets.remove(sheet_match[1]))

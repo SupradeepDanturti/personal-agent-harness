@@ -37,7 +37,6 @@ from harness.agents.workflows import research_workflow, workflow_task_id
 from harness.agents.research import ChatResearch, grounded_links, render_report, report_path, requests_research
 from harness.agents.templates import WorkflowTemplates
 from harness.agents.playbooks import PlaybookCatalog
-from harness.domain.plans import PlanManager
 from harness.knowledge.sessions import ChatSessions
 from harness.knowledge.context_imports import ContextImports
 from harness.knowledge.documents import MemoryDocuments
@@ -100,7 +99,6 @@ class Runtime:
         self.proactive = ProactiveEngine(self.store, self.home)
         self.templates = WorkflowTemplates(self.store)
         self.playbooks = PlaybookCatalog()
-        self.plans = PlanManager(self.store, self.config)
         self.history_index = HistoryIndex(self.store)
         self.recall = RecallIndex(self.store)
         self.people = PeopleGraph(self.store)
