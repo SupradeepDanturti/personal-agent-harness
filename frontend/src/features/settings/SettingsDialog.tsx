@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Api } from "../../api/client";
 import type { Navigate } from "../../app/navigation";
 import { useResource } from "../../hooks/useResource";
-import { useAction } from "../../hooks/useAction";
-import { list, obj, txt } from "../../lib/format";
-import { Button, TextInput } from "../../components/controls";
+import { obj, txt } from "../../lib/format";
 import { ReadableExport } from "../discovery/ReadableExport";
 import { Connections } from "../connections/Connections";
 
-const sections = ["General", "Connectors", "Permissions", "Data controls", "Help & support", "Plan & Cloud"] as const;
+const sections = ["General", "Connectors", "Permissions", "Data controls", "Help & support"] as const;
 type Section = typeof sections[number];
 type Props = {
   api: Api;
@@ -23,100 +21,12 @@ type Props = {
 function SectionIcon({ section }: { section: Section }) {
   const paths: Record<Section, string> = {
     General: "M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
-    "Plan & Cloud": "M7 18h10a4 4 0 0 0 .9-7.9A5.5 5.5 0 0 0 7.2 8.5 3.8 3.8 0 0 0 7 18Z",
     Connectors: "m9 15 6-6m-5-2 2-2a5 5 0 0 1 7 7l-2 2m-3 3-2 2a5 5 0 0 1-7-7l2-2",
     Permissions: "m12 3 8 3v6c0 4-8 9-8 9s-8-5-8-9V6l8-3Zm-4 9 3 3 5-6",
     "Data controls": "M4 4h16v16H4V4Zm0 5h16M9 9v11",
     "Help & support": "M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
   };
   return <svg className="settings-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[section]} /></svg>;
-}
-
-function PlanCloudPanel({ api }: { api: Api }) {
-  const billing = useResource(api, "/billing/status");
-  const action = useAction(billing.reload);
-  const [token, setToken] = useState("");
-  const activePlan = obj(billing.data.activePlan);
-  const entitlement = billing.data.entitlement ? obj(billing.data.entitlement) : null;
-  const usage = obj(billing.data.usage);
-  const readiness = obj(billing.data.cloudReadiness);
-  const plans = list(billing.data, "plans");
-  const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString() : "0";
-  const activate = () =>
-    void action.run(async () => {
-      await api("/billing/entitlement", { token: token.trim() });
-      setToken("");
-    }, "Entitlement activated.");
-  const remove = () =>
-    void action.run(
-      () => api("/billing/entitlement", undefined, "DELETE"),
-      "Entitlement removed. Workspace reverted to Local Open-Core.",
-    );
-  return <>
-    {(billing.error || action.error) && <div role="alert" className="settings-error">{billing.error || action.error}</div>}
-    {action.notice && <div role="status" className="info-banner">{action.notice}</div>}
-    <section className="settings-section">
-      <div className="settings-section-heading">
-        <div>
-          <h4>{txt(activePlan.name) || "Local Open-Core"}</h4>
-          <p className="settings-muted">{txt(activePlan.summary) || "Local Docker/Python runtime and SQLite persistence."}</p>
-        </div>
-        <span className="settings-badge">{txt(activePlan.priceLabel) || "$0/mo"}</span>
-      </div>
-      {entitlement && <dl className="settings-usage-grid">
-        <div><dt>Account</dt><dd>{txt(entitlement.email)}</dd></div>
-        <div><dt>Entitlement ID</dt><dd>{txt(entitlement.entitlementId)}</dd></div>
-        <div><dt>Status</dt><dd>{entitlement.expired ? "Expired" : "Active"}</dd></div>
-        <div><dt>Expires</dt><dd>{entitlement.expiresAt ? txt(entitlement.expiresAt) : "No expiry"}</dd></div>
-      </dl>}
-    </section>
-    <section className="settings-section">
-      <h4>Workspace usage</h4>
-      <dl className="settings-usage-grid">
-        <div><dt>Workflows</dt><dd>{count(usage.workflows)}</dd></div>
-        <div><dt>Schedules</dt><dd>{count(usage.schedules)}</dd></div>
-        <div><dt>Memories</dt><dd>{count(usage.memories)}</dd></div>
-        <div><dt>Connections</dt><dd>{count(usage.connections)}</dd></div>
-      </dl>
-    </section>
-    <section className="settings-section">
-      <div className="settings-section-heading">
-        <h4>Cloudflare 24/7 readiness</h4>
-        <span className="settings-badge">{readiness.readyForCloudCutover ? "Ready" : "Local baseline"}</span>
-      </div>
-      <dl className="settings-usage-grid">
-        <div><dt>Container mode</dt><dd>{readiness.containerMode ? "Enabled" : "Local loopback"}</dd></div>
-        <div><dt>Allowed hosts</dt><dd>{readiness.allowedHostsConfigured ? `${count(readiness.allowedHostsCount)} configured` : "Loopback only"}</dd></div>
-        <div><dt>Backup encryption</dt><dd>{readiness.backupReady ? "Configured" : "Pending"}</dd></div>
-        <div><dt>Adapter contract</dt><dd>{txt(readiness.adapterContractDoc) || "docs/CLOUDFLARE-ADAPTERS.md"}</dd></div>
-      </dl>
-    </section>
-    <section className="settings-section">
-      <h4>Available plans</h4>
-      <div className="settings-plan-grid">
-        {plans.map((plan) => (
-          <div key={txt(plan.id)} className={`settings-plan-card ${txt(plan.id) === txt(billing.data.activeTier) ? "active" : ""}`}>
-            <div className="settings-section-heading">
-              <strong>{txt(plan.name)}</strong>
-              <span>{txt(plan.priceLabel)}</span>
-            </div>
-            <p className="settings-muted">{txt(plan.summary)}</p>
-          </div>
-        ))}
-      </div>
-    </section>
-    <section className="settings-section">
-      <h4>Entitlement token</h4>
-      <p className="settings-muted">Paste an offline-verifiable Ed25519 token (`HCLOUD1...`) to enable Harness Cloud Pro or Enterprise features.</p>
-      <div className="stack-form">
-        <TextInput label="Entitlement token" value={token} onChange={setToken} placeholder="HCLOUD1...." isDisabled={action.busy} />
-        <div className="button-row">
-          <Button label="Activate token" variant="primary" isDisabled={action.busy || !token.trim()} onClick={activate} />
-          {entitlement && <Button label="Remove entitlement" variant="secondary" isDisabled={action.busy} onClick={remove} />}
-        </div>
-      </div>
-    </section>
-  </>;
 }
 
 function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisconnect }: Omit<Props, "open">) {
@@ -188,7 +98,6 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
             </div>
           </section>
         </>}
-        {section === "Plan & Cloud" && <PlanCloudPanel api={api} />}
         {section === "Connectors" && <div className="settings-connectors"><p className="settings-muted">Connect accounts and review the access each service receives.</p><Connections api={api} runtime={status.data} navigate={navigate} /></div>}
         {section === "Permissions" && <section className="settings-section">
           <h4>Review actions before they happen</h4>

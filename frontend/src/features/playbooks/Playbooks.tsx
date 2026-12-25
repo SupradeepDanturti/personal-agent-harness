@@ -150,7 +150,6 @@ export function Playbooks({ api, navigate }: { api: Api; navigate: Navigate }) {
           {visible.map((item) => {
             const id = txt(item.id);
             const isSelected = id === selectedKey;
-            const tier = txt(item.planTier);
             return (
               <button
                 key={id}
@@ -161,11 +160,6 @@ export function Playbooks({ api, navigate }: { api: Api; navigate: Navigate }) {
               >
                 <div className="playbook-card-top">
                   <strong>{txt(item.name)}</strong>
-                  <span
-                    className={`pill ${tier === "cloud_pro" ? "status-pending" : "status-completed"}`}
-                  >
-                    {tier === "cloud_pro" ? "Cloud Pro" : "Free"}
-                  </span>
                 </div>
                 <p>{txt(item.summary)}</p>
                 <div className="playbook-badges">
@@ -184,11 +178,6 @@ export function Playbooks({ api, navigate }: { api: Api; navigate: Navigate }) {
           <div className="stack-form">
             <div className="playbook-badges">
               <span className="pill">{txt(selected.safetyBadge)}</span>
-              <span className="pill">
-                {txt(selected.planTier) === "cloud_pro"
-                  ? "Cloud Pro"
-                  : "Free"}
-              </span>
               <span className="pill">
                 {isSchedule
                   ? "Recurring interval monitor"
